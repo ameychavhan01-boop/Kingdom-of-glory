@@ -36,10 +36,25 @@ function thumb(type) {
     const def = BUILDINGS[type];
     if (def.tree) url = '';
     else if (def.path) url = '';
-    else url = buildingSprite({ id: 3, type, x: 0, y: 0, level: type === 'castle' ? 2 : 1, dir: 'y' }, false, 1).c.toDataURL();
+    else url = trimmed(buildingSprite({ id: 3, type, x: 0, y: 0, level: type === 'castle' ? 2 : 1, dir: 'y' }, false, 1.5).c);
   } catch (e) { url = ''; }
   thumbs.set(type, url);
   return url;
+}
+// crop transparent borders so thumbnails fill their cards
+function trimmed(c) {
+  const ctx = c.getContext('2d');
+  const w = c.width, h = c.height;
+  const d = ctx.getImageData(0, 0, w, h).data;
+  let x0 = w, y0 = h, x1 = 0, y1 = 0;
+  for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) {
+    if (d[(y * w + x) * 4 + 3] > 10) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  if (x1 <= x0) return c.toDataURL();
+  const o = document.createElement('canvas');
+  o.width = x1 - x0 + 4; o.height = y1 - y0 + 4;
+  o.getContext('2d').drawImage(c, x0 - 2, y0 - 2, o.width, o.height, 0, 0, o.width, o.height);
+  return o.toDataURL();
 }
 function personLook(p) {
   const l = look(p);
@@ -158,6 +173,7 @@ export function refreshHUD() {
   $('#mapBtn').innerHTML = inWorld ? '🏡<span>Village</span>' : '🗺️<span>World</span>';
   $('#buildBtn').classList.toggle('hidden', inWorld);
   $('#sleepBtn').classList.toggle('hidden', inWorld);
+  $('#sideL').style.display = inWorld ? 'none' : '';
   const threats = G.s.world.enemies.filter((e) => !e.retreating).length;
   $('#mapBtn').classList.toggle('pulse', threats > 0 && !inWorld);
   let badge = $('#mapBtn .badge');
@@ -284,7 +300,7 @@ export function openBuilding(id) {
   const pan = openPanel(`${def.icon} ${def.name}`, '');
   const body = pan.body;
   const maxL = def.max || 1;
-  const img = buildingSprite(b, false, 1).c.toDataURL();
+  const img = trimmed(buildingSprite(b, false, 1.5).c);
   let html = `<div class="info-row"><img src="${img}" style="width:170px;height:140px;object-fit:contain;flex:none">
     <div style="flex:1"><div class="stat-list"><b>Level</b><span>${b.level} / ${maxL}</span>`;
   if (def.job) html += `<b>Workers</b><span>${workersAt(b.id)} / ${slotsOf(b)} ${JOBS[def.job].icon} ${JOBS[def.job].name}s</span>`;
@@ -776,6 +792,9 @@ export function renderWorldUI(light = false) {
   w.dataset.sig = sig();
   w.innerHTML = '<div class="cmd-list" id="cmdList"></div><div class="world-bar" id="worldBar"></div>';
   const list = $('#cmdList', w);
+  const allItem = el('div', 'cmd' + (selectedCmd === 'all' ? ' sel' : ''), `<div style="font-size:30px;width:54px;text-align:center">🎖️</div><div><div class="nm">All commanders</div><div class="sub">March together</div></div>`);
+  allItem.onclick = () => { audio.click(); selectedCmd = selectedCmd === 'all' ? null : 'all'; game.world.selected = selectedCmd; renderWorldUI(); };
+  list.appendChild(allItem);
   for (const c of G.s.commanders) {
     const d = cmdDef(c.id);
     const n = troopsTotal(c.troops);
@@ -792,7 +811,12 @@ export function renderWorldUI(light = false) {
   }
   const bar = $('#worldBar', w);
   const c = G.s.commanders.find((x) => x.id === selectedCmd);
-  if (c) {
+  if (selectedCmd === 'all') {
+    bar.innerHTML = `<div class="row"><b>🎖️ All commanders selected</b><span class="spacer"></span></div><div class="muted">Tap the map, a bandit camp or a rival castle — your whole army marches there together and attacks as one!</div>
+      <div class="row" style="margin-top:6px"><button class="btn small blue" id="home">🏰 Everyone home</button><button class="btn small grey" id="desel">Done</button></div>`;
+    $('#home', bar).onclick = () => { audio.click(); sendHome(G.s.commanders.filter((x) => x.unlocked && !isHome(x)).map((x) => x.id)); showToast('The army returns to the castle.', '🏰'); };
+    $('#desel', bar).onclick = () => { audio.click(); selectedCmd = null; game.world.selected = null; renderWorldUI(); };
+  } else if (c) {
     const d = cmdDef(c.id);
     bar.innerHTML = `<div class="row"><b>🎖️ ${esc(d.name)}</b><span class="muted">${describeTroops(c.troops)}</span><span class="spacer"></span></div>
       <div class="muted">Tap the map to march there, or drag a path with your finger from the commander. Tap a bandit camp or rival castle to attack it!</div>

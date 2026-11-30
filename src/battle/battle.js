@@ -12,10 +12,10 @@ import { audio } from '../core/audio.js';
 
 const FW = 2000, FH = 1100;
 const STATS = {
-  sword:    { hp: 110, dmg: 14, range: 20, cd: 0.9, speed: 62 },
-  bandit:   { hp: 90, dmg: 11, range: 20, cd: 0.9, speed: 66 },
-  archer:   { hp: 75, dmg: 11, range: 290, cd: 1.6, speed: 56 },
-  knight:   { hp: 240, dmg: 24, range: 26, cd: 1.0, speed: 108 },
+  sword:    { hp: 110, dmg: 19, range: 20, cd: 0.85, speed: 72 },
+  bandit:   { hp: 90, dmg: 15, range: 20, cd: 0.85, speed: 74 },
+  archer:   { hp: 75, dmg: 14, range: 290, cd: 1.4, speed: 62 },
+  knight:   { hp: 240, dmg: 32, range: 26, cd: 0.95, speed: 118 },
   catapult: { hp: 260, dmg: 42, range: 560, cd: 4.2, speed: 26, splash: 55 },
   commander:{ hp: 1300, dmg: 34, range: 24, cd: 0.8, speed: 80 },
   tower:    { hp: 99999, dmg: 12, range: 360, cd: 1.4, speed: 0 },
@@ -28,6 +28,7 @@ export class BattleScene {
     this.cam = new Camera(400, FH / 2, 1);
     this.cam.min = 0.45; this.cam.max = 1.8;
     this.cam.bounds = { x0: 0, y0: 0, x1: FW, y1: FH };
+    this.cam.view = () => ({ W: this.game.W, H: this.game.H });
     this.t = 0;
     this.units = [];
     this.proj = [];
@@ -475,7 +476,11 @@ export class BattleScene {
     const pe = this.units.filter((u) => u.side === 1 && u.alive).reduce((a, u) => a + (UNITS[u.baseType || u.type] ? UNITS[u.baseType || u.type].power : 1), 0) * this.enRatio;
     const win = pm * rand(0.85, 1.15) >= pe * rand(0.85, 1.15) && (mine > 0 || foe === 0);
     if (win) {
-      for (const u of this.units) if (u.side === 1) u.alive = false;
+      const lossP = clamp(0.5 * pe / Math.max(1, pm), 0, 0.5);
+      for (const u of this.units) {
+        if (u.side === 1) u.alive = false;
+        else if (UNIT_ORDER.includes(u.type) && u.alive && Math.random() < lossP) u.alive = false;
+      }
     } else {
       for (const u of this.units) if (u.side === 0 && UNIT_ORDER.includes(u.type) && Math.random() < 0.5) u.alive = false;
     }

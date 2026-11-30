@@ -390,7 +390,13 @@ export class VillageScene {
     // clouds behind the island
     for (const c of this.clouds) drawCloud(ctx, c.x, c.y + 400, c.s, dark > 0.3 ? 0.15 : 0.7);
     // terrain
-    ctx.drawImage(TERRAIN.canvas, TERRAIN.x0, TERRAIN.y0, TERRAIN.w, TERRAIN.h);
+    {
+      // draw only the visible part of the big ground image
+      const S = TERRAIN.scale;
+      const sx0 = Math.max(TERRAIN.x0, vx0 - 4), sy0 = Math.max(TERRAIN.y0, vy0 - 4);
+      const sx1 = Math.min(TERRAIN.x0 + TERRAIN.w, vx1 + 4), sy1 = Math.min(TERRAIN.y0 + TERRAIN.h, vy1 + 4);
+      if (sx1 > sx0 && sy1 > sy0) ctx.drawImage(TERRAIN.canvas, (sx0 - TERRAIN.x0) * S, (sy0 - TERRAIN.y0) * S, (sx1 - sx0) * S, (sy1 - sy0) * S, sx0, sy0, sx1 - sx0, sy1 - sy0);
+    }
     this.drawWater(ctx, vx0, vy0, vx1, vy1, dark);
 
     const lit = dayT > 0.88 || (n && true);
@@ -446,11 +452,7 @@ export class VillageScene {
         this.drawBuildingAnim(ctx, b, hb);
       } else if (o.k === 1) {
         const t = o.t;
-        const s = treeSprite(t.k, (t.x * 7 + t.y) % 3);
-        const sway = Math.sin(this.t * 1.3 + t.x) * 0.02;
-        ctx.save(); ctx.translate(o.x, o.y); ctx.transform(1, 0, sway, 1, 0, 0);
-        drawSprite(ctx, s, 0, 0, t.s || 1);
-        ctx.restore();
+        drawSprite(ctx, treeSprite(t.k, (t.x * 7 + t.y) % 3), o.x, o.y, t.s || 1);
       } else if (o.k === 2) {
         const a = o.a;
         if (sel && sel.kind === 'p' && sel.id === o.p.id) ellipse(ctx, o.x, o.y, 11, 5, 'rgba(255,216,74,0.5)', '#ffd84a', 1.5);

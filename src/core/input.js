@@ -122,6 +122,14 @@ export class Camera {
   clamp() {
     if (!this.bounds) return;
     const b = this.bounds;
+    if (this.view) {
+      // keep the whole screen inside the bounds
+      const { W, H } = this.view();
+      const hw = W / 2 / this.zoom, hh = H / 2 / this.zoom;
+      this.x = b.x1 - b.x0 <= hw * 2 ? (b.x0 + b.x1) / 2 : Math.max(b.x0 + hw, Math.min(b.x1 - hw, this.x));
+      this.y = b.y1 - b.y0 <= hh * 2 ? (b.y0 + b.y1) / 2 : Math.max(b.y0 + hh, Math.min(b.y1 - hh, this.y));
+      return;
+    }
     this.x = Math.max(b.x0, Math.min(b.x1, this.x));
     this.y = Math.max(b.y0, Math.min(b.y1, this.y));
   }

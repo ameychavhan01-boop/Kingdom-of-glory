@@ -141,17 +141,29 @@ export function worldTick(dt) {
       if (k.annexed) continue;
       if (dist(c.x, c.y, r.x, r.y) < 48) {
         c.path = [];
-        triggerBattle({ kind: 'siege', kingdomId: r.id, x: r.x, y: r.y });
-        return;
+        c.x = r.x + (c.x - r.x) * 1.4; c.y = r.y + (c.y - r.y) * 1.4;
+        c.waitAt = { kind: 'siege', kingdomId: r.id, x: r.x, y: r.y };
       }
     }
     for (const camp of w.camps) {
       if (dist(c.x, c.y, camp.x, camp.y) < 40) {
         c.path = [];
-        triggerBattle({ kind: 'camp', campId: camp.id, x: camp.x, y: camp.y });
-        return;
+        c.waitAt = { kind: 'camp', campId: camp.id, x: camp.x, y: camp.y };
       }
     }
+  }
+  // commanders who arrived wait until every commander marching to the same place has arrived, then attack together
+  for (const c of G.s.commanders) {
+    if (!c.waitAt || c.path.length) { if (c.path.length) c.waitAt = null; continue; }
+    const tgt = c.waitAt;
+    const stillComing = G.s.commanders.some((o) => o !== c && o.unlocked && o.path.length && troopsTotal(o.troops) &&
+      dist(o.path[o.path.length - 1][0], o.path[o.path.length - 1][1], tgt.x, tgt.y) < 160);
+    if (stillComing) continue;
+    if (tgt.kind === 'camp' && !w.camps.some((x) => x.id === tgt.campId)) { c.waitAt = null; continue; }
+    if (tgt.kind === 'siege' && kingdom(tgt.kingdomId).annexed) { c.waitAt = null; continue; }
+    for (const o of G.s.commanders) if (o.waitAt && o.waitAt.x === tgt.x && o.waitAt.y === tgt.y) o.waitAt = null;
+    triggerBattle({ ...tgt });
+    return;
   }
 }
 
@@ -214,7 +226,7 @@ export function triggerBattle(ev) {
 }
 
 export function involvedCommanders(ev) {
-  return G.s.commanders.filter((c) => c.unlocked && troopsTotal(c.troops) > 0 && dist(c.x, c.y, ev.x, ev.y) < (ev.kind === 'gate' ? 60 : 110));
+  return G.s.commanders.filter((c) => c.unlocked && troopsTotal(c.troops) > 0 && dist(c.x, c.y, ev.x, ev.y) < (ev.kind === 'gate' ? 60 : 130));
 }
 export function enemyTroops(ev) {
   const w = G.s.world;

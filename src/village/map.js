@@ -222,6 +222,7 @@ export function generateInitialVillage() {
   add('barracks', 13, 3);
   add('chapel', 14, 16);
   add('tavern', 21, 12);
+  add('well', 13, 18);
   // Fishing dock & water mill: place on the bank above the river
   const bank1 = (gx) => { let y = 0; while (tileAt(gx, y + 2) !== T.WATER && y < N - 3) y++; return y; };
   const bank = (gx) => Math.min(bank1(gx), bank1(gx + 1));

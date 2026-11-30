@@ -57,9 +57,10 @@ function inSea(x, y) {
 export class WorldScene {
   constructor(game) {
     this.game = game;
-    this.cam = new Camera(HOME_POS.x, HOME_POS.y - 200, 0.5);
+    this.cam = new Camera(HOME_POS.x, HOME_POS.y - 180, 0.85);
     this.cam.bounds = { x0: 0, y0: 0, x1: WORLD_W, y1: WORLD_H };
     this.cam.min = 0.3; this.cam.max = 1.8;
+    this.cam.view = () => ({ W: this.game.W, H: this.game.H });
     this.t = 0;
     this.base = null;
     this.selected = null;     // commander id
@@ -77,6 +78,7 @@ export class WorldScene {
     const { W, H } = this.game;
     this.cam.min = Math.max(W / WORLD_W, H / WORLD_H) * 0.98;
     this.cam.zoom = Math.max(this.cam.zoom, this.cam.min);
+    this.cam.clamp();
   }
 
   renderBase() {
@@ -275,7 +277,7 @@ export class WorldScene {
       return;
     }
     // enemy army?
-    for (const e of G.s.world.enemies) if (dist(wx, wy, e.x, e.y - 10) < 34 / Math.min(1, this.cam.zoom)) { G.hooks.worldInfo && G.hooks.worldInfo({ kind: 'enemy', id: e.id }); return; }
+    for (const e of G.s.world.enemies) if (dist(wx, wy, e.x, e.y - 10) < 34 / Math.min(1, this.cam.zoom)) { if (this.selected) { this.order(e.x, e.y); return; } G.hooks.worldInfo && G.hooks.worldInfo({ kind: 'enemy', id: e.id }); return; }
     for (const cp of G.s.world.camps) if (dist(wx, wy, cp.x, cp.y) < 36) {
       if (this.selected) { this.order(wx, wy); return; }
       G.hooks.worldInfo && G.hooks.worldInfo({ kind: 'camp', id: cp.id }); return;
@@ -285,6 +287,14 @@ export class WorldScene {
     if (dist(wx, wy, HOME_POS.x, HOME_POS.y - 20) < 70) { G.hooks.worldInfo && G.hooks.worldInfo({ kind: 'home' }); return; }
   }
   order(wx, wy) {
+    if (this.selected === 'all') {
+      const list = G.s.commanders.filter((x) => x.unlocked && troopsTotal(x.troops));
+      list.forEach((c, i) => { c.path = [[clamp(wx + (i % 3 - 1) * 18, 10, WORLD_W - 10), clamp(wy + Math.floor(i / 3) * 16, 10, WORLD_H - 10)]]; });
+      this.marker = { x: wx, y: wy, t: 0 };
+      audio.horn();
+      G.hooks.toast && G.hooks.toast(`The whole army marches out! (${list.length} commanders)`, '🚩');
+      return;
+    }
     const c = G.s.commanders.find((x) => x.id === this.selected);
     if (!c) return;
     if (!troopsTotal(c.troops)) { G.hooks.toast(`${cmdDef(c.id).name} has no soldiers. Recruit some first!`, '⚠️'); return; }
@@ -297,9 +307,9 @@ export class WorldScene {
 
   tokenPos(c) {
     if (isHome(c)) {
-      const i = G.s.commanders.filter((x) => x.unlocked).indexOf(c);
-      const a = i * 0.9 + 0.4;
-      return [HOME_POS.x + Math.cos(a) * 70, HOME_POS.y + 40 + Math.sin(a) * 30];
+      const list = G.s.commanders.filter((x) => x.unlocked && isHome(x));
+      const i = list.indexOf(c), n = list.length;
+      return [HOME_POS.x + (i - (n - 1) / 2) * 52, HOME_POS.y + 118 + (i % 2) * 8];
     }
     return [c.x, c.y];
   }
@@ -343,18 +353,20 @@ export class WorldScene {
       circle(ctx, x, y - 3, 2.2, '#f0c8a0'); ctx.fillStyle = w.c; ctx.fillRect(x - 2, y - 1, 4, 5);
     }
     // castles
+    const z = this.cam.zoom;
     const castle = (x, y, col, lvl, name, king, annexed) => {
-      drawSprite(ctx, buildingSprite({ id: 1, type: 'castle', x: 0, y: 0, level: lvl }, false, 1), x, y - 58, 0.42);
-      flag(ctx, x + 2, y - 84, col, t, 1.4);
-      label(ctx, x, y + 42, name, col);
-      if (king) label(ctx, x, y + 62, king, '#3a2a1a', 13);
-      if (annexed) label(ctx, x, y + 80, '👑 Now part of your realm', PLAYER_COLOR, 12);
+      const s = 0.62;
+      drawSprite(ctx, buildingSprite({ id: 1, type: 'castle', x: 0, y: 0, level: lvl }, false, 1), x, y - 64 * s, s);
+      flag(ctx, x + 1, y - (56 + 5 * lvl + 48) * s, col, t, 1.6);
+      label(ctx, x, y + 58, name, col, 20, z);
+      if (king) label(ctx, x, y + 58 + lsz(15, z) + 4, king, '#3a2a1a', 15, z);
+      if (annexed) label(ctx, x, y + 58 + lsz(15, z) * 2 + 8, '👑 Now part of your realm', PLAYER_COLOR, 14, z);
     };
     castle(HOME_POS.x, HOME_POS.y, PLAYER_COLOR, Math.min(10, G.s.castleLevel + 1), 'Kingdom of Glory', 'Your castle', false);
     for (const r of RIVALS) {
       const k = kingdom(r.id);
       castle(r.x, r.y, k.annexed ? PLAYER_COLOR : r.color, 4, r.name, k.annexed ? null : r.king, k.annexed);
-      if (!k.annexed && k.truceUntil > G.s.world.gameTime) label(ctx, r.x, r.y + 80, '🕊️ Truce', '#3a6a3a', 12);
+      if (!k.annexed && k.truceUntil > G.s.world.gameTime) label(ctx, r.x, r.y + 58 + lsz(15, z) * 2 + 8, '🕊️ Truce', '#3a6a3a', 14, z);
     }
     // bandit camps
     for (const cp of G.s.world.camps) this.drawCamp(ctx, cp);
@@ -384,12 +396,15 @@ export class WorldScene {
         const end = c.path[c.path.length - 1];
         flag(ctx, end[0], end[1], PLAYER_COLOR, t, 1);
       }
-      if (this.selected === c.id) {
+      if (this.selected === c.id || (this.selected === 'all' && troopsTotal(c.troops))) {
         const r = 30 + Math.sin(t * 5) * 3;
         ellipse(ctx, x, y, r, r * 0.5, 'rgba(255,216,74,0.25)', '#ffd84a', 3);
       }
-      this.drawArmy(ctx, x, y, PLAYER_COLOR, c.troops, false, true, `${d.name.split(' ').slice(-1)[0]} • ${troopsTotal(c.troops)}`, d.look.cape, c.path.length > 0);
+      const home = isHome(c);
+      this.drawArmy(ctx, x, y, PLAYER_COLOR, c.troops, false, true, home && this.selected !== c.id ? '' : `${d.name.split(' ').slice(-1)[0]} • ${troopsTotal(c.troops)}`, d.look.cape, c.path.length > 0, home);
     }
+    const homeC = G.s.commanders.filter((c) => c.unlocked && isHome(c));
+    if (homeC.length) label(ctx, HOME_POS.x, HOME_POS.y + 150, `🛡️ ${homeC.length} commander${homeC.length > 1 ? 's' : ''} at home • ${homeC.reduce((a, c) => a + troopsTotal(c.troops), 0)} soldiers`, '#1d3f7a', 14, z);
     // path being drawn
     if (this.drawing) {
       ctx.beginPath(); this.drawing.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
@@ -419,12 +434,12 @@ export class WorldScene {
       poly(ctx, [[cp.x + dx - 3, cp.y + dy + 8], [cp.x + dx, cp.y + dy - 4], [cp.x + dx + 3, cp.y + dy + 8]], '#2a1a10', null);
     }
     for (let i = 0; i < 3; i++) ellipse(ctx, cp.x + (i - 1) * 3, cp.y - 6 - Math.abs(Math.sin(t * 9 + i)) * 4, 3, 6, `rgba(255,${130 + i * 40},40,0.9)`);
-    label(ctx, cp.x, cp.y + 34, `🏴 Bandit camp • ${troopsTotal(cp.troops)}`, '#4a3a2a', 13);
+    label(ctx, cp.x, cp.y + 36, `🏴 Bandit camp • ${troopsTotal(cp.troops)}`, '#4a3a2a', 14, this.cam.zoom);
   }
 
-  drawArmy(ctx, x, y, col, troops, bandit, mine, text, cape, moving) {
+  drawArmy(ctx, x, y, col, troops, bandit, mine, text, cape, moving, compact) {
     const t = this.t;
-    const n = Math.min(5, Math.max(1, Math.ceil(troopsTotal(troops) / 15)));
+    const n = compact ? 1 : Math.min(5, Math.max(1, Math.ceil(troopsTotal(troops) / 15)));
     const types = [];
     if (troops.knight) types.push('knight');
     if (troops.sword) types.push(bandit ? 'bandit' : 'sword');
@@ -440,12 +455,13 @@ export class WorldScene {
     // banner
     line(ctx, [x + 16, y - 6], [x + 16, y - 52], '#4a3a2a', 2);
     poly(ctx, [[x + 16, y - 52], [x + 38, y - 47], [x + 16, y - 40]], col, OUTLINE, 1);
-    label(ctx, x, y + 24, text, mine ? '#1d3f7a' : '#6a1d1d', 13);
+    if (text) label(ctx, x, y + 26, text, mine ? '#1d3f7a' : '#6a1d1d', 14, this.cam.zoom);
   }
 }
 
-function label(ctx, x, y, text, col, size = 18) {
-  ctx.font = `bold ${size}px Georgia, 'Times New Roman', serif`;
+const lsz = (size, zoom = 1) => size * Math.min(2.2, Math.max(1, 0.55 + 0.45 / Math.max(0.2, zoom)));
+function label(ctx, x, y, text, col, size = 18, zoom = 1) {
+  ctx.font = `bold ${Math.round(lsz(size, zoom))}px Georgia, 'Times New Roman', serif`;
   ctx.textAlign = 'center';
   ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(255,248,225,0.9)';
   ctx.strokeText(text, x, y);

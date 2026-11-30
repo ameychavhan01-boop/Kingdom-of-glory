@@ -1,0 +1,24 @@
+<!doctype html><html><body style="margin:0;background:transparent">
+<canvas id="c" width="1024" height="1024"></canvas>
+<script type="module">
+import { buildingSprite } from '../src/art/buildings.js';
+import { treeSprite } from '../src/art/nature.js';
+import { drawSprite } from '../src/art/draw.js';
+const c = document.getElementById('c'), ctx = c.getContext('2d');
+const g = ctx.createLinearGradient(0, 0, 0, 1024);
+g.addColorStop(0, '#5fb8f0'); g.addColorStop(0.62, '#cfeefe'); g.addColorStop(0.63, '#8cc461'); g.addColorStop(1, '#5f9e3c');
+ctx.fillStyle = g; ctx.fillRect(0, 0, 1024, 1024);
+// hill
+ctx.fillStyle = '#79b552'; ctx.beginPath(); ctx.ellipse(512, 820, 560, 260, 0, Math.PI, 0); ctx.fill();
+ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.beginPath(); ctx.ellipse(420, 700, 300, 90, 0, Math.PI, 0); ctx.fill();
+// sun
+const sg = ctx.createRadialGradient(830, 190, 10, 830, 190, 140); sg.addColorStop(0, 'rgba(255,240,170,1)'); sg.addColorStop(0.4, 'rgba(255,220,120,0.9)'); sg.addColorStop(1, 'rgba(255,220,120,0)');
+ctx.fillStyle = sg; ctx.fillRect(650, 20, 360, 360);
+const s = buildingSprite({ id: 1, type: 'castle', x: 0, y: 0, level: 8 }, false, 4);
+drawSprite(ctx, s, 512, 470, 2.6);
+for (const [x, y, k, sc] of [[150, 880, 'oak', 2.6], [880, 870, 'pine', 2.6], [70, 760, 'pine', 2], [960, 760, 'oak', 2]]) drawSprite(ctx, treeSprite(k, 1), x, y, sc);
+// golden frame
+ctx.lineWidth = 34; ctx.strokeStyle = '#e0a92a'; ctx.strokeRect(17, 17, 990, 990);
+ctx.lineWidth = 10; ctx.strokeStyle = '#6b4423'; ctx.strokeRect(36, 36, 952, 952);
+window.done = true;
+</script></body></html>
