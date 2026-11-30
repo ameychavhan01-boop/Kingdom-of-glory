@@ -1,0 +1,16 @@
+{
+  "name": "Kingdom of Glory",
+  "short_name": "Kingdom",
+  "description": "A medieval kingdom-builder and war game. Rule your village, lead your armies, win glory!",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#2b1a0e",
+  "theme_color": "#2b1a0e",
+  "icons": [
+    { "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

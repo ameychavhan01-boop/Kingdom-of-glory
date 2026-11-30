@@ -1,0 +1,281 @@
+// Kingdom of Glory — main game controller: loop, scenes, saving, timers.
+import { G, log } from './core/state.js';
+import { BUILDINGS, DAY_MS } from './core/config.js';
+import { Input } from './core/input.js';
+import { audio } from './core/audio.js';
+import { newGame, loadGame, saveGame, hasSave, deleteSave, catchUpDays, restoreFromBackup } from './core/save.js';
+import { VillageScene } from './village/village.js';
+import { WorldScene } from './world/worldmap.js';
+import { BattleScene } from './battle/battle.js';
+import { computeRates, economyTick, happinessTick, lifeTick, festivalActive, fixWorkplaces } from './village/life.js';
+import { syncActors } from './village/villagers.js';
+import { maybeNewRequest } from './village/requests.js';
+import { worldTick, autoResolve, applyBattle } from './world/worldsim.js';
+import { rebuildOcc, N, T, tileAt, occ, treeAt, canPlace } from './village/map.js';
+import { initUI, refreshHUD, showTitle, welcomeDialog, awayDialog, battleResult, renderWorldUI, newDayDialog, closePanels } from './ui/ui.js';
+import { fmt, rand, pick } from './core/util.js';
+
+class Game {
+  constructor() {
+    this.canvas = document.getElementById('game');
+    this.ctx = this.canvas.getContext('2d');
+    this.input = new Input(this.canvas);
+    this.playing = false;
+    this.sceneName = 'village';
+    this.acc = 0;
+    this.lifeAcc = 0;
+    this.saveAcc = 0;
+    this.last = performance.now();
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    window.addEventListener('orientationchange', () => setTimeout(() => this.resize(), 300));
+    const persist = () => { if (this.playing) saveGame(); };
+    document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); else this.onResume(); });
+    window.addEventListener('pagehide', persist);
+    window.addEventListener('beforeunload', persist);
+  }
+
+  resize() {
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.W = window.innerWidth; this.H = window.innerHeight;
+    this.canvas.width = Math.round(this.W * this.dpr);
+    this.canvas.height = Math.round(this.H * this.dpr);
+    if (this.world) this.world.fitMin();
+  }
+
+  async boot() {
+    if (!hasSave()) await restoreFromBackup();
+    const had = hasSave();
+    if (!(had && loadGame())) newGame();
+    this.setupScenes();
+    initUI(this);
+    G.hooks.hud(false);
+    document.getElementById('loading')?.remove();
+    requestAnimationFrame((t) => this.loop(t));
+    showTitle(had, (isNew) => this.start(isNew));
+  }
+
+  setupScenes() {
+    G.rt.battlePending = null;
+    this.village = new VillageScene(this);
+    this.village.init();
+    this.world = new WorldScene(this);
+    this.world.init();
+    this.battle = null;
+    this.scene = this.village;
+    this.sceneName = 'village';
+    this.input.scene = null; // no input until the game starts
+    computeRates();
+    happinessTick(60);
+  }
+
+  start(isNew) {
+    if (isNew && G.s.created < Date.now() - 5000) {
+      deleteSave();
+      newGame();
+      this.setupScenes();
+    }
+    audio.setMuted(!!G.s.settings.muted);
+    audio.setMode('village');
+    this.input.scene = this.village;
+    this.playing = true;
+    G.hooks.hud(true);
+    if (isNew || !G.s.seenHelp) {
+      G.s.seenHelp = true;
+      welcomeDialog();
+    } else {
+      this.catchUp(true);
+    }
+    saveGame();
+    refreshHUD();
+  }
+
+  // Offline progress: production (up to 4 hours), days, and real-time life events.
+  catchUp(showDialog) {
+    const elapsed = Date.now() - (G.s.lastSaved || Date.now());
+    if (elapsed < 60 * 1000) return;
+    const lines = [];
+    const days = catchUpDays();
+    computeRates();
+    const before = { ...G.s.res };
+    economyTick(Math.min(elapsed, 4 * 3600 * 1000) / 1000);
+    const events = lifeTick(elapsed, true);
+    syncActors();
+    const mins = Math.round(elapsed / 60000);
+    lines.push(`⏳ You were away for ${mins >= 120 ? Math.round(mins / 60) + ' hours' : mins + ' minutes'}${days ? ` (${days} day${days > 1 ? 's' : ''} passed)` : ''}.`);
+    const gained = ['gold', 'food', 'wood', 'stone', 'iron'].map((k) => [k, Math.round(G.s.res[k] - before[k])]).filter(([, v]) => v > 0);
+    if (gained.length) lines.push(`💰 Your people worked hard: ${gained.map(([k, v]) => `+${fmt(v)} ${k}`).join(', ')}.`);
+    for (const [icon, text] of events.slice(0, 8)) lines.push(`${icon} ${text}`);
+    if (showDialog) awayDialog(lines);
+  }
+  onResume() {
+    if (!this.playing) return;
+    const gap = Date.now() - (G.s.lastSaved || Date.now());
+    if (gap > 5 * 60 * 1000) this.catchUp(true);
+  }
+
+  loop(ts) {
+    const dt = Math.min(0.1, (ts - this.last) / 1000);
+    this.last = ts;
+    try {
+      if (this.playing) {
+        if (this.sceneName !== 'battle') worldTick(dt);
+        this.acc += dt;
+        if (this.acc >= 1) { this.tickSecond(this.acc); this.acc = 0; }
+      } else if (this.scene === this.village) {
+        // title screen: gentle camera drift
+        this.village.cam.x += Math.sin(ts / 4000) * 0.3;
+      }
+      this.scene.update(dt);
+      this.scene.render(this.ctx);
+    } catch (e) {
+      console.error(e);
+    }
+    requestAnimationFrame((t) => this.loop(t));
+  }
+
+  tickSecond(dt) {
+    computeRates();
+    economyTick(dt);
+    happinessTick(dt);
+    this.lifeAcc += dt;
+    if (this.lifeAcc >= 15) { lifeTick(this.lifeAcc * 1000); this.lifeAcc = 0; syncActors(); }
+    if (this.sceneName === 'village' && !this.village.night) maybeNewRequest();
+    this.saveAcc += dt;
+    if (this.saveAcc >= 15) { this.saveAcc = 0; saveGame(); }
+    if (this.sceneName === 'village' && !this.village.night) audio.setMode(festivalActive() ? 'festival' : 'village');
+    if (this.sceneName === 'village' && Math.random() < 0.04) audio.birds();
+    refreshHUD();
+  }
+
+  // ------------------------------------------------------------ scenes
+  switchScene(name) {
+    if (name === this.sceneName) return;
+    closePanels();
+    if (this.village.placing) this.village.cancelPlace();
+    this.sceneName = name;
+    this.scene = name === 'world' ? this.world : this.village;
+    this.input.reset();
+    this.input.scene = this.scene;
+    audio.setMode(name === 'world' ? 'map' : 'village');
+    if (name === 'world') this.world.fitMin();
+    renderWorldUI();
+    refreshHUD();
+  }
+
+  sleep() {
+    if (this.sceneName !== 'village') this.switchScene('village');
+    this.village.startNight(false);
+    audio.setMode('night');
+  }
+  newDay() {
+    G.s.day.num++;
+    G.s.day.start = Date.now();
+    audio.setMode('village');
+    computeRates();
+    newDayDialog(`Day ${G.s.day.num} began.`);
+    lifeTick(60 * 1000);
+    syncActors();
+    saveGame();
+  }
+
+  // ------------------------------------------------------------ battles
+  startBattle(ev) {
+    closePanels();
+    this.prevScene = this.sceneName === 'battle' ? 'world' : this.sceneName;
+    this.battle = new BattleScene(this, ev);
+    this.battle.mountControls(document.getElementById('layer'));
+    G.hooks.hud(false);
+    document.getElementById('worldUI').classList.add('hidden');
+    this.sceneName = 'battle';
+    this.scene = this.battle;
+    this.input.reset();
+    this.input.scene = this.battle;
+    audio.setMode('battle');
+  }
+  endBattle(ev, outcome) {
+    setTimeout(() => {
+      if (this.battle) this.battle.unmount();
+      this.battle = null;
+      this.sceneName = 'battle';
+      G.hooks.hud(true);
+      this.switchScene('world');
+      this.world.focus(ev.x, ev.y);
+      this.finishBattle(ev, outcome);
+    }, 1400);
+  }
+  watchBattle(ev) {
+    this.switchScene('world');
+    this.world.focus(ev.x, ev.y);
+    this.world.clash = { x: ev.x, y: ev.y, t: 0 };
+    audio.sword();
+    let n = 0;
+    const iv = setInterval(() => { if (++n < 6) (n % 2 ? audio.sword() : audio.hit()); else clearInterval(iv); }, 500);
+    setTimeout(() => {
+      this.world.clash = null;
+      const out = autoResolve(ev);
+      if (out.win) audio.fanfare(); else audio.defeat();
+      this.finishBattle(ev, out);
+    }, 3600);
+  }
+  finishBattle(ev, out) {
+    const res = applyBattle(ev, out);
+    battleResult(res, ev);
+    computeRates();
+    refreshHUD();
+    renderWorldUI();
+    saveGame();
+  }
+
+  // ------------------------------------------------------------ helpers for UI / requests
+  peopleChanged() { syncActors(); refreshHUD(); }
+  plantTrees(n) {
+    let placed = 0;
+    for (let tries = 0; tries < 400 && placed < n; tries++) {
+      const x = Math.floor(rand(2, N - 2)), y = Math.floor(rand(2, N - 2));
+      if (tileAt(x, y) !== T.GRASS || occ[y * N + x] || treeAt[y * N + x]) continue;
+      G.s.trees.push({ x, y, k: pick(['oak', 'birch', 'pine', 'apple']), ox: 0, oy: 0, s: 0.8 });
+      placed++;
+    }
+    rebuildOcc();
+  }
+  autoBuild(type) {
+    const homes = G.s.buildings.filter((b) => b.type === 'cottage');
+    const c = homes.length ? homes[Math.floor(Math.random() * homes.length)] : { x: 18, y: 18 };
+    for (let r = 2; r < 12; r++) {
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+        const x = c.x + dx, y = c.y + dy;
+        if (!canPlace(type, x, y) && !treeAt[y * N + x]) {
+          const b = { id: G.s.nextId++, type, x, y, level: 1 };
+          G.s.buildings.push(b);
+          G.rt.bById.set(b.id, b);
+          rebuildOcc();
+          log(`A new ${BUILDINGS[type].name} was built.`, BUILDINGS[type].icon);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  resetGame() {
+    deleteSave();
+    newGame();
+    this.setupScenes();
+    this.input.scene = this.village;
+    G.s.seenHelp = true;
+    audio.setMode('village');
+    welcomeDialog();
+    saveGame();
+    refreshHUD();
+    renderWorldUI();
+  }
+}
+
+const game = new Game();
+window.__game = game; // handy for debugging
+game.boot();
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
+export { DAY_MS, fixWorkplaces };
