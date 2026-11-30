@@ -323,6 +323,7 @@ export class VillageScene {
     this.night = { t: 0, lights, cam0: { x: this.cam.x, y: this.cam.y, z: this.cam.zoom }, auto };
     sendEveryoneHome();
     audio.nightfall();
+    audio.setMode('night');
   }
   updateNight(dt) {
     const n = this.night;

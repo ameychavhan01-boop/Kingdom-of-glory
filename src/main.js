@@ -135,6 +135,11 @@ class Game {
   }
 
   tickSecond(dt) {
+    // the day ends while you are away from the village: roll it over quietly
+    if (this.sceneName !== 'village' && Date.now() - G.s.day.start >= DAY_MS) {
+      G.s.day.num++; G.s.day.start = Date.now();
+      newDayDialog(`Day ${G.s.day.num} began.`);
+    }
     computeRates();
     economyTick(dt);
     happinessTick(dt);
@@ -166,7 +171,6 @@ class Game {
   sleep() {
     if (this.sceneName !== 'village') this.switchScene('village');
     this.village.startNight(false);
-    audio.setMode('night');
   }
   newDay() {
     G.s.day.num++;

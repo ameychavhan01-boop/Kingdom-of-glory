@@ -19,8 +19,8 @@ export const CAMP_SPOTS = [[760, 500], [1650, 520], [640, 1330], [1780, 1180], [
 export function newWorld() {
   return {
     gameTime: 0,
-    nextAttack: 300,
-    nextBandit: 160,
+    nextAttack: 420,
+    nextBandit: 300,
     attacks: 0,
     nextId: 1,
     kingdoms: RIVALS.map((r) => ({
@@ -84,17 +84,17 @@ export function worldTick(dt) {
   }
   // schedule rival attacks
   if (w.gameTime >= w.nextAttack) {
-    w.nextAttack = w.gameTime + rand(420, 720);
+    w.nextAttack = w.gameTime + rand(600, 960);
     launchRivalAttack();
   }
   // bandit camps
   if (w.gameTime >= w.nextBandit) {
-    w.nextBandit = w.gameTime + rand(240, 420);
-    if (w.camps.length < 3) spawnCamp();
+    w.nextBandit = w.gameTime + rand(420, 720);
+    if (w.camps.length < 2) spawnCamp();
   }
   for (const c of w.camps) {
     if (c.raidAt && w.gameTime >= c.raidAt) {
-      c.raidAt = w.gameTime + rand(500, 800);
+      c.raidAt = w.gameTime + rand(900, 1400);
       launchBanditRaid(c);
     }
   }
@@ -117,6 +117,7 @@ export function worldTick(dt) {
     if (!e.retreating) {
       for (const c of G.s.commanders) {
         if (!c.unlocked || !troopsTotal(c.troops)) continue;
+        if (c.retreatUntil && c.retreatUntil > w.gameTime) continue;
         if (dist(c.x, c.y, e.x, e.y) < 34 && !isHome(c)) {
           triggerBattle({ kind: 'field', enemyId: e.id, x: (c.x + e.x) / 2, y: (c.y + e.y) / 2 });
           return;
@@ -199,7 +200,7 @@ function spawnCamp() {
   if (!free.length) return;
   const [x, y] = pick(free);
   const n = Math.round(rand(10, 18) * (0.8 + 0.2 * G.s.castleLevel));
-  const camp = { id: w.nextId++, x, y, troops: { sword: n, archer: Math.round(n * 0.4), knight: 0, catapult: 0 }, raidAt: w.gameTime + rand(80, 200), loot: Math.round(rand(300, 600) * G.s.castleLevel) };
+  const camp = { id: w.nextId++, x, y, troops: { sword: n, archer: Math.round(n * 0.4), knight: 0, catapult: 0 }, raidAt: w.gameTime + rand(240, 420), loot: Math.round(rand(300, 600) * G.s.castleLevel) };
   w.camps.push(camp);
   log('Forest bandits have made a camp in the woods.', '🏕️');
   toast('Bandits have made a camp in the forest! Send an army to clear it.', '🏕️');
@@ -287,6 +288,7 @@ export function autoResolve(ev, mineOverride, enemyOverride) {
 // Apply a battle outcome to the world. Returns a summary {title, lines[], choice?}
 export function applyBattle(ev, out) {
   const w = G.s.world;
+  const foeName = enemyLabel(ev);
   const lines = [];
   // my casualties
   let lost = 0;
@@ -309,7 +311,7 @@ export function applyBattle(ev, out) {
       const loot = { gold: Math.round(power(ev.enemy) * 6), iron: Math.round(power(ev.enemy) * 0.6) };
       gain(loot);
       lines.push(`The enemy is routed! We captured ${loot.gold} gold and ${loot.iron} iron from the field.`);
-      log(`Victory against ${enemyLabel(ev)}!`, '🏆');
+      log(`Victory against ${foeName}!`, '🏆');
     } else {
       if (ev.kind === 'gate' || out.kingFell) {
         const lossRes = {};
@@ -318,11 +320,12 @@ export function applyBattle(ev, out) {
         if (e) { e.retreating = true; e.path = [[e.x + (e.x - HOME_POS.x) * 3, e.y + (e.y - HOME_POS.y) * 3]].map(([x, y]) => [clamp(x, 0, WORLD_W), clamp(y, 0, WORLD_H)]); e.pi = 0; }
       } else if (e) {
         for (const u of UNIT_ORDER) e.troops[u] = Math.round(e.troops[u] * (1 - out.enemyLoss));
+        if (!troopsTotal(e.troops)) w.enemies = w.enemies.filter((x) => x !== e);
         e.wait = 4;
         lines.push('Our commanders retreat to the castle to recover.');
       }
       sendHome(ev.mine);
-      log(`Defeat against ${enemyLabel(ev)}.`, '🛡️');
+      log(`Defeat against ${foeName}.`, '🛡️');
     }
   } else if (ev.kind === 'camp') {
     const camp = w.camps.find((x) => x.id === ev.campId);
@@ -362,13 +365,15 @@ function loseTenPercent(lines) {
 export function sendHome(ids) {
   for (const id of ids) {
     const c = G.s.commanders.find((x) => x.id === id);
-    if (c) c.path = [[HOME_POS.x + rand(-20, 20), HOME_POS.y + rand(-10, 10)]];
+    if (c) { c.path = [[HOME_POS.x + rand(-20, 20), HOME_POS.y + rand(-10, 10)]]; c.waitAt = null; c.retreatUntil = G.s.world.gameTime + 25; }
   }
 }
 
 export function killKing(kid) {
   const k = kingdom(kid), r = rivalDef(kid);
   k.annexed = true; k.defeated++;
+  // his armies in the field lay down their arms
+  G.s.world.enemies = G.s.world.enemies.filter((e) => e.owner !== kid);
   const loot = { gold: Math.round(k.gold * 0.8 + 1500), food: Math.round(k.food * 0.5 + 500), iron: 200, stone: 300, wood: 300 };
   gain(loot);
   const fams = addImmigrantFamilies(2, `came from conquered ${r.name} to live under your rule.`);
@@ -403,3 +408,7 @@ export function unlockCommanders() {
   return got;
 }
 export { troopCap, totalWealth };
+
+export function troopIcons(t) {
+  return UNIT_ORDER.filter((u) => t[u]).map((u) => `${UNITS[u].icon}${t[u]}`).join(' ');
+}

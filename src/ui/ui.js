@@ -27,6 +27,7 @@ const ui = () => $('#ui');
 function costHTML(cost) {
   return Object.keys(cost).filter((k) => cost[k] > 0).map((k) => `<span class="${(G.s.res[k] || 0) < cost[k] ? 'no' : ''}">${RES_ICON[k]}${fmt(cost[k])}</span>`).join(' ') || '<span>Free</span>';
 }
+function jobIcon(p) { const st = stageOf(p); return st === 0 ? '👶' : st === 1 ? '🧒' : (JOBS[p.job] || JOBS.none).icon; }
 function face(h) { return h >= 80 ? '😄' : h >= 60 ? '🙂' : h >= 40 ? '😐' : h >= 20 ? '🙁' : '😢'; }
 const thumbs = new Map();
 function thumb(type) {
@@ -444,7 +445,7 @@ export function openPerson(id) {
     <div class="info-row"><img class="portrait" src="${personPortrait(p)}">
       <div style="flex:1"><div class="stat-list">
         <b>Age</b><span>${ageOf(p)} years (${STAGES[st]})</span>
-        <b>Job</b><span>${(JOBS[p.job] || JOBS.none).icon} ${jobTitle(p)}${work ? ` at the ${BUILDINGS[work.type].name}` : ''}</span>
+        <b>Job</b><span>${jobIcon(p)} ${jobTitle(p)}${work ? ` at the ${BUILDINGS[work.type].name}` : ''}</span>
         <b>Family</b><span>${fam ? `The ${esc(fam.name)} family` : '—'}</span>
         ${spouse ? `<b>${spouse.g === 'f' ? 'Wife' : 'Husband'}</b><span class="lnk" data-p="${spouse.id}">❤️ ${esc(spouse.first)}</span>` : ''}
         ${kids.length ? `<b>Children</b><span>${kids.map((k) => `<span class="lnk" data-p="${k.id}">${esc(k.first)}</span>`).join(', ')}</span>` : ''}
@@ -488,7 +489,7 @@ export function openPeople(tab = peopleTab) {
   setTabs(pan, [['families', '🏡 Families'], ['jobs', '⚒️ Jobs'], ['idle', '💤 Need work']], tab, (t) => openPeople(t));
   const body = pan.body;
   const li = (p) => {
-    const d = el('div', 'li', `<img class="portrait sm" src="${personPortrait(p, 54)}"><div style="flex:1"><div class="nm">${esc(fullName(p))}</div><div class="sub">${STAGES[stageOf(p)]}, ${ageOf(p)} • ${(JOBS[p.job] || JOBS.none).icon} ${jobTitle(p)}</div></div><span class="happy-face">${face(p.hap)}</span>`);
+    const d = el('div', 'li', `<img class="portrait sm" src="${personPortrait(p, 54)}"><div style="flex:1"><div class="nm">${esc(fullName(p))}</div><div class="sub">${STAGES[stageOf(p)]}, ${ageOf(p)} • ${jobIcon(p)} ${jobTitle(p)}</div></div><span class="happy-face">${face(p.hap)}</span>`);
     d.onclick = () => openPerson(p.id);
     return d;
   };

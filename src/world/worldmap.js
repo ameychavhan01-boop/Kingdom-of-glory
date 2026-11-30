@@ -7,7 +7,7 @@ import { circle, ellipse, line, poly, drawSprite, flag, OUTLINE } from '../art/d
 import { treeSprite } from '../art/nature.js';
 import { buildingSprite } from '../art/buildings.js';
 import { drawSoldier, drawCommander } from '../art/people.js';
-import { ROADS, EXTRA_ROADS, cmdDef, rivalDef, kingdom, troopsTotal, isHome } from './worldsim.js';
+import { ROADS, EXTRA_ROADS, cmdDef, rivalDef, kingdom, troopsTotal, isHome, troopIcons } from './worldsim.js';
 import { audio } from '../core/audio.js';
 
 const RIVERS = [
@@ -309,7 +309,7 @@ export class WorldScene {
     if (isHome(c)) {
       const list = G.s.commanders.filter((x) => x.unlocked && isHome(x));
       const i = list.indexOf(c), n = list.length;
-      return [HOME_POS.x + (i - (n - 1) / 2) * 52, HOME_POS.y + 118 + (i % 2) * 8];
+      return [HOME_POS.x + (i - (n - 1) / 2) * 52, HOME_POS.y + 150 + (i % 2) * 8];
     }
     return [c.x, c.y];
   }
@@ -382,7 +382,7 @@ export class WorldScene {
         const [ex, ey] = pts[pts.length - 1], [px, py] = pts[Math.max(0, pts.length - 2)];
         arrowHead(ctx, px, py, ex, ey, col);
       }
-      this.drawArmy(ctx, e.x, e.y, col, e.troops, e.owner === 'bandits', false, e.retreating ? 'retreating' : `${e.name} • ${troopsTotal(e.troops)}`);
+      this.drawArmy(ctx, e.x, e.y, col, e.troops, e.owner === 'bandits', false, e.retreating ? 'retreating' : `${e.name} • ${troopIcons(e.troops)}`);
     }
     // my commanders
     for (const c of G.s.commanders) {
@@ -404,7 +404,7 @@ export class WorldScene {
       this.drawArmy(ctx, x, y, PLAYER_COLOR, c.troops, false, true, home && this.selected !== c.id ? '' : `${d.name.split(' ').slice(-1)[0]} • ${troopsTotal(c.troops)}`, d.look.cape, c.path.length > 0, home);
     }
     const homeC = G.s.commanders.filter((c) => c.unlocked && isHome(c));
-    if (homeC.length) label(ctx, HOME_POS.x, HOME_POS.y + 150, `🛡️ ${homeC.length} commander${homeC.length > 1 ? 's' : ''} at home • ${homeC.reduce((a, c) => a + troopsTotal(c.troops), 0)} soldiers`, '#1d3f7a', 14, z);
+    if (homeC.length) label(ctx, HOME_POS.x, HOME_POS.y + 196, `🛡️ ${homeC.length} commander${homeC.length > 1 ? 's' : ''} at home • ${homeC.reduce((a, c) => a + troopsTotal(c.troops), 0)} soldiers`, '#1d3f7a', 14, z);
     // path being drawn
     if (this.drawing) {
       ctx.beginPath(); this.drawing.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
