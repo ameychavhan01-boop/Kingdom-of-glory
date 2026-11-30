@@ -30,4 +30,4 @@ forest bandits. No ads, no payments, works offline.
   `src/world` · `src/battle` · `src/ui`.
 - Save data is one JSON object in `localStorage` (`kingdom_of_glory_save_v1`), backed up in IndexedDB.
 - After changing files run `node tools/build-sw.mjs` to refresh the offline file list in `sw.js`.
-- Publishing: `.github/workflows/pages.yml` deploys to GitHub Pages on every push.
+- Publishing: GitHub Pages serves this branch directly (Settings → Pages → Deploy from a branch).
