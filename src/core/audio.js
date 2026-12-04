@@ -277,6 +277,17 @@ class AudioEngine {
     if (!this.ok()) return; const t = this.ctx.currentTime;
     for (const [f, d] of [[880, 0], [660, 0.35], [587, 0.7], [440, 1.05]]) this.tone(f, t + d, 1.2, 0.05, 'triangle');
   }
+  roar() {
+    if (!this.ok()) return; const t = this.ctx.currentTime;
+    this.tone(110, t, 1.0, 0.16, 'sawtooth', 55); this.tone(150, t + 0.05, 0.9, 0.08, 'sawtooth', 70);
+    this.noiseHit(t, 300, 0.7, 1.0, 0.35, 'lowpass');
+  }
+  fire() { if (!this.ok()) return; const t = this.ctx.currentTime; this.noiseHit(t, 900, 0.5, 1.4, 0.28, 'lowpass'); }
+  chop() {
+    if (!this.ok()) return; const t = this.ctx.currentTime;
+    for (let i = 0; i < 2; i++) { this.noiseHit(t + i * 0.18, 1500, 2, 0.08, 0.35); this.tone(220, t + i * 0.18, 0.08, 0.15, 'triangle', 120); }
+    this.noiseHit(t + 0.5, 500, 1, 0.5, 0.3, 'lowpass');
+  }
   cheer() {
     if (!this.ok()) return; const t = this.ctx.currentTime;
     for (let i = 0; i < 8; i++) this.noiseHit(t + Math.random() * 0.5, 900 + Math.random() * 1500, 2, 0.4, 0.08);

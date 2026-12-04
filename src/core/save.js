@@ -28,6 +28,7 @@ export function newGame() {
     nextId: 1000,
     commanders: newCommanders(),
     world: newWorld(),
+    dragons: { slain: false, tries: 0 },
     request: null,
     requestNext: now + 75 * 1000,
     log: [],
@@ -67,6 +68,7 @@ function migrate(s) {
   s.settings = s.settings || { muted: false };
   s.world.camps = s.world.camps || [];
   s.world.enemies = s.world.enemies || [];
+  s.dragons = s.dragons || { slain: false, tries: 0 };
 }
 
 export function saveGame() {

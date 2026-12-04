@@ -18,7 +18,7 @@ export const chopWood = (t) => Math.round(CHOP_WOOD * growthOf(t) * (t.s || 1));
 export const treeScale = (t) => (t.s || 1) * (0.3 + 0.7 * growthOf(t));
 
 export function treeCap() {
-  if (!G.s.treeCap) G.s.treeCap = Math.max(180, Math.min(420, G.s.trees.length));
+  if (!G.s.treeCap) G.s.treeCap = Math.max(200, Math.min(480, G.s.trees.length + 80));
   return G.s.treeCap;
 }
 

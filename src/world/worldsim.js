@@ -242,6 +242,7 @@ export function enemyTroops(ev) {
   return {};
 }
 export function enemyLabel(ev) {
+  if (ev.kind === 'dragon') return 'Fire Dragons';
   if (ev.kind === 'camp') return 'Forest bandits';
   if (ev.kind === 'siege') return `${rivalDef(ev.kingdomId).king}'s garrison`;
   const e = G.s.world.enemies.find((x) => x.id === ev.enemyId);
@@ -249,6 +250,7 @@ export function enemyLabel(ev) {
   return e.owner === 'bandits' ? 'Forest bandits' : `${rivalDef(e.owner).short}'s army`;
 }
 export function enemyColor(ev) {
+  if (ev.kind === 'dragon') return '#e0461c';
   if (ev.kind === 'camp') return '#6b5a3a';
   const owner = ev.kind === 'siege' ? ev.kingdomId : (G.s.world.enemies.find((x) => x.id === ev.enemyId) || {}).owner;
   if (!owner || owner === 'bandits') return '#6b5a3a';
@@ -304,7 +306,24 @@ export function applyBattle(ev, out) {
   const res = { title: out.win ? 'Victory!' : 'Defeat', lines, win: out.win };
   if (out.win) G.s.stats.battlesWon = (G.s.stats.battlesWon || 0) + 1; else G.s.stats.battlesLost = (G.s.stats.battlesLost || 0) + 1;
 
-  if (ev.kind === 'field' || ev.kind === 'gate') {
+  if (ev.kind === 'dragon') {
+    G.s.dragons = G.s.dragons || { slain: false, tries: 0 };
+    G.s.dragons.tries++;
+    if (out.win) {
+      const loot = dragonLoot();
+      gain(loot);
+      G.s.dragons.slain = true;
+      G.s.dragons.loot = loot;
+      res.title = 'Victory!';
+      lines.push('The Fire Dragons are dead! Mount Emberfang is yours.');
+      lines.push(`From the cave behind the volcano you carry home ${loot.gold} gold, ${loot.iron} iron, ${loot.stone} stone, ${loot.wood} wood and ${loot.food} food!`);
+      log('The King slew the Fire Dragons of Mount Emberfang and took their treasure!', '🐉');
+      for (const p of G.s.people) p.mood += 10;
+    } else {
+      lines.push('The dragons were too strong this time. The King and the army return home safely to rest.');
+      lines.push('Tip: bring more archers — they can shoot dragons in the sky. Strike with the King when a dragon lands.');
+    }
+  } else if (ev.kind === 'field' || ev.kind === 'gate') {
     const e = w.enemies.find((x) => x.id === ev.enemyId);
     if (out.win) {
       if (e) w.enemies = w.enemies.filter((x) => x !== e);
@@ -361,6 +380,15 @@ function loseTenPercent(lines) {
   const lossRes = {};
   for (const k of RES) { lossRes[k] = Math.floor(G.s.res[k] * 0.1); G.s.res[k] -= lossRes[k]; }
   lines.push(`The King was carried from the field. We lost 10% of our wealth (${lossRes.gold} gold). The kingdom carries on!`);
+}
+// The dragons' treasure (one time only: once they are dead, it is yours).
+export function dragonLoot() {
+  const lvl = G.s.castleLevel || 1;
+  return { gold: 50000 + 15000 * lvl, iron: 4000 + 1500 * lvl, stone: 6000 + 1500 * lvl, wood: 6000 + 1500 * lvl, food: 8000 + 1500 * lvl };
+}
+// Commanders at the castle with soldiers march with the King to the volcano.
+export function dragonParty() {
+  return G.s.commanders.filter((c) => c.unlocked && troopsTotal(c.troops) > 0 && isHome(c));
 }
 export function sendHome(ids) {
   for (const id of ids) {

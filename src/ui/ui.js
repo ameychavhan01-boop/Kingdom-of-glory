@@ -15,9 +15,10 @@ import {
 import { requestView, answerRequest } from '../village/requests.js';
 import {
   cmdDef, rivalDef, kingdom, troopsTotal, describeTroops, isHome, enemyLabel, myTroops, sendHome, killKing, spareKing,
-  totalArmy, unlockCommanders, garrison, compassFrom,
+  totalArmy, unlockCommanders, garrison, compassFrom, dragonParty, dragonLoot,
 } from '../world/worldsim.js';
 import { rebuildOcc } from '../village/map.js';
+import { growthOf, isStump, canChop, chopWood } from '../village/trees.js';
 
 let game;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -132,7 +133,7 @@ export function initUI(g) {
   Object.assign(G.hooks, {
     toast: showToast,
     refresh: () => {},
-    openBuilding, openPerson,
+    openBuilding, openPerson, openTree, openVolcano,
     closePanels,
     placing: updatePlacebar,
     marshal: marshalWarning,
@@ -663,7 +664,8 @@ export function openHelp() {
     <p><b>Welcome, Your Majesty!</b> You are the King. Grow a happy village, look after its families, and defend your realm against three rival kings and forest bandits.</p>
     <h3>👆 Controls</h3><ul>
       <li><b>Drag</b> with one finger to look around. <b>Pinch</b> to zoom in and out.</li>
-      <li><b>Tap</b> a building or a villager to see who they are and what they do.</li></ul>
+      <li><b>Tap</b> a building or a villager to see who they are and what they do.</li>
+      <li><b>Tap a tree</b> to chop it for 🪵 wood. Stumps sprout again and new trees grow in by themselves.</li></ul>
     <h3>🏡 Your village</h3><ul>
       <li>Tap <b>🔨 Build</b>, choose a building, tap the ground where you want it, then <b>✔ Build</b>. Building is instant!</li>
       <li>Tap a building to <b>upgrade</b>, <b>move</b> or <b>demolish</b> it. Upgrade your <b>castle</b> to unlock new buildings and commanders.</li>
@@ -684,7 +686,57 @@ export function openHelp() {
       <li>Tap <b>🎯 Command</b>, pick a company, then tap the battlefield to send them. <b>📯 Charge!</b> sends everyone back into the fight.</li>
       <li>The King is very strong. If he falls you only lose 10% of your wealth — the kingdom carries on. Commanders never die.</li>
       <li>Defeat a rival king at his castle, then choose: <b>Kill him</b> to take his whole kingdom, or <b>Spare him</b> to carry his treasure home.</li></ul>
+    <h3>🌋 Mount Emberfang & the dragons</h3><ul>
+      <li>On the right side of your land stands a lava volcano. Tap it to march there with the King and every commander at the castle.</li>
+      <li>Near the cave, <b>3 Fire Dragons</b> attack! Archers hit them in the sky; when a dragon lands, strike with the King. Kill them all to win a huge treasure.</li></ul>
     <p>Your kingdom saves automatically. Long live the King! 👑</p>`;
+}
+
+// ------------------------------------------------------------------ trees
+const TREE_NAME = { oak: 'Oak Tree', pine: 'Pine Tree', birch: 'Birch Tree', apple: 'Apple Tree' };
+function openTree(t) {
+  const grow = growthOf(t);
+  const name = isStump(t) ? 'Tree Stump' : grow < 1 ? `Young ${TREE_NAME[t.k] || 'Tree'}` : (TREE_NAME[t.k] || 'Tree');
+  const pan = openPanel(`${isStump(t) ? '🪵' : grow < 1 ? '🌱' : '🌳'} ${name}`, 'narrow');
+  let html;
+  if (isStump(t)) html = `<p>A tree was chopped here. A new sapling will sprout in about <b>${Math.max(1, Math.round(t.st / 60))} minute${t.st > 90 ? 's' : ''}</b>.</p>`;
+  else if (!canChop(t)) html = `<p>This young tree is growing (<b>${Math.round(grow * 100)}%</b>). Let it grow a little more before you chop it.</p><div class="bar"><i style="width:${grow * 100}%"></i></div>`;
+  else html = `<p>A fine, tall tree. Chop it down for <b>${chopWood(t)} 🪵 wood</b>.</p><p class="muted">Don't worry: a new tree grows back here, and new trees appear in the forest by themselves.</p>
+    <div class="actions"><button class="btn gold big" id="chop">🪓 Chop it down (+${chopWood(t)} 🪵)</button></div>`;
+  pan.body.innerHTML = html;
+  const b = pan.body.querySelector('#chop');
+  if (b) b.onclick = () => { pan.ov.remove(); game.village.selected = null; game.chop(t); };
+}
+
+// ------------------------------------------------------------------ Mount Emberfang
+function openVolcano() {
+  if (G.s.dragons && G.s.dragons.slain) {
+    const l = G.s.dragons.loot;
+    const d = dialog(`<h2 class="big-title">🌋 Mount Emberfang</h2><p style="text-align:center;font-size:17px">The Fire Dragons are dead. Their treasure is in your royal vault, and the cave behind the volcano is quiet now.</p>
+      ${l ? `<p style="text-align:center" class="muted">You took ${fmt(l.gold)} 🪙, ${fmt(l.iron)} ⚙️, ${fmt(l.stone)} 🪨, ${fmt(l.wood)} 🪵 and ${fmt(l.food)} 🍞.</p>` : ''}
+      <div class="actions"><button class="btn gold" id="ok">Long live the King!</button></div>`, 'dialog', true);
+    d.p.querySelector('#ok').onclick = () => { audio.click(); d.close(); };
+    return;
+  }
+  const party = dragonParty();
+  const troops = { sword: 0, archer: 0, knight: 0, catapult: 0 };
+  for (const c of party) for (const u of UNIT_ORDER) troops[u] += c.troops[u] || 0;
+  const loot = dragonLoot();
+  const away = G.s.commanders.filter((c) => c.unlocked && troopsTotal(c.troops) > 0 && !isHome(c)).length;
+  const army = party.length
+    ? `🛡️ <b>${party.length} commander${party.length > 1 ? 's' : ''}</b> with ${esc(describeTroops(troops))} march with you.`
+    : '⚠️ <b>No commanders with soldiers are at the castle</b> — the King would march alone! Recruit soldiers in ⚔️ Army first.';
+  const d = dialog(`<h2 class="big-title">🌋 Mount Emberfang</h2>
+    <p style="text-align:center;font-size:17px">Behind the lava volcano lies a cave heaped with dragon gold. But <b>3 Fire Dragons</b> guard it, and they breathe fire!</p>
+    <div class="row" style="justify-content:center;gap:12px;flex-wrap:wrap">
+      <div class="chip" style="font-size:14px">${army}</div>
+      <div class="chip" style="font-size:14px">💰 Treasure: ${fmt(loot.gold)} 🪙 · ${fmt(loot.iron)} ⚙️ · ${fmt(loot.stone)} 🪨 · ${fmt(loot.wood)} 🪵 · ${fmt(loot.food)} 🍞</div>
+    </div>
+    ${away ? `<p class="muted" style="text-align:center">${away} commander${away > 1 ? 's are' : ' is'} away on the world map and will not come.</p>` : ''}
+    <p class="muted" style="text-align:center">How to win: 🏹 archers shoot dragons in the sky. When a dragon lands to rest, run in with the King and swing ⚔️. Kill all 3 and the treasure is yours! If you lose, nobody loses gold — just try again.</p>
+    <div class="actions"><button class="btn red big" id="go">⚔️ March to the volcano!</button><button class="btn" id="no">Not now</button></div>`, 'dialog', true);
+  d.p.querySelector('#no').onclick = () => { audio.click(); d.close(); };
+  d.p.querySelector('#go').onclick = () => { audio.click(); d.close(); game.startDragonQuest(); };
 }
 
 // ------------------------------------------------------------------ requests

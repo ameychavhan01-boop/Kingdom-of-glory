@@ -9,6 +9,7 @@ import { drawSoldier, drawKing, drawCommander } from '../art/people.js';
 import { buildingSprite } from '../art/buildings.js';
 import { cmdDef, enemyColor, enemyLabel, garrison, troopsTotal, castleDefense } from '../world/worldsim.js';
 import { audio } from '../core/audio.js';
+import { drawDragon, drawFlames, dragonMouth, volcanoSprite } from '../art/dragon.js';
 
 const FW = 2000, FH = 1100;
 const STATS = {
@@ -19,6 +20,7 @@ const STATS = {
   catapult: { hp: 260, dmg: 42, range: 560, cd: 4.2, speed: 26, splash: 55 },
   commander:{ hp: 1300, dmg: 34, range: 24, cd: 0.8, speed: 80 },
   tower:    { hp: 99999, dmg: 12, range: 360, cd: 1.4, speed: 0 },
+  dragon:   { hp: 4000, dmg: 8, range: 240, cd: 0, speed: 165 },
 };
 
 export class BattleScene {
@@ -88,10 +90,18 @@ export class BattleScene {
     this.king = this.add({ side: 0, type: 'king', x: 520, y: FH / 2, group: 'king', isKing: true, mult: 1 });
     this.king.max = this.king.hp = 3500 + 600 * (lvl - 1);
     this.king.dmg = 60 + lvl * 8;
+    // fire dragons
+    if (ev.kind === 'dragon') {
+      const n = ev.enemy.dragon || 3;
+      for (let i = 0; i < n; i++) {
+        const d = this.add({ side: 1, type: 'dragon', flying: true, x: FW + 120 + i * 90, y: 260 + i * (FH - 460) / Math.max(1, n - 1), ratio: 1, mult: 1, hpMult: 1 + 0.12 * (lvl - 1) });
+        d.z = 170; d.state = 'enter'; d.st = 1.5 + i * 2.6; d.face = -1; d.wing = 0;
+      }
+    }
     // enemies
     const bandit = ev.kind === 'camp' || (G.s.world.enemies.find((e) => e.id === ev.enemyId) || {}).owner === 'bandits';
     this.enInit = { ...ev.enemy };
-    for (const u of UNIT_ORDER) {
+    if (ev.kind !== 'dragon') for (const u of UNIT_ORDER) {
       const n = Math.ceil((ev.enemy[u] || 0) / this.enRatio);
       for (let i = 0; i < n; i++) {
         const xBase = u === 'catapult' ? 1830 : u === 'archer' ? 1720 : u === 'knight' ? 1560 : 1600;
@@ -121,6 +131,7 @@ export class BattleScene {
   }
 
   renderGround() {
+    if (this.ev.kind === 'dragon') return this.renderLavaGround();
     const c = document.createElement('canvas');
     c.width = FW / 2; c.height = FH / 2;
     const ctx = c.getContext('2d');
@@ -224,6 +235,7 @@ export class BattleScene {
     for (const b of this.dom.querySelectorAll('.gbtn')) b.classList.toggle('sel', b.dataset.g === this.groupSel);
     this.dom.querySelector('#bHint').textContent = this.mode === 'command'
       ? (this.groupSel ? 'Now tap the battlefield to send them there.' : 'Pick a company, then tap the battlefield to give orders.')
+      : this.ev.kind === 'dragon' ? '🏹 Archers hit dragons in the sky. When a dragon lands, run in with the King and swing ⚔️!'
       : 'Move the King with the joystick. Tap ⚔️ to swing your sword!';
   }
 
@@ -284,7 +296,8 @@ export class BattleScene {
       if (!o.alive || o.side === 0 || o.wounded) continue;
       const dx = o.x - k.x, dy = (o.y - k.y) * 1.3;
       const d = Math.hypot(dx, dy);
-      if (d > 85) continue;
+      if (o.flying && o.z > 60) continue;
+      if (d > (o.flying ? 125 : 85)) continue;
       const facing = Math.sign(dx || 1) === k.face || d < 35;
       if (!facing) continue;
       this.damage(o, k.dmg * (o.type === 'knight' ? 0.8 : 1), k);
@@ -330,6 +343,7 @@ export class BattleScene {
     // units
     for (const u of this.units) {
       if (u.isKing) continue;
+      if (u.type === 'dragon') { this.updateDragon(u, dt); continue; }
       if (!u.alive) { u.fall = Math.min(1, u.fall + dt * 3); continue; }
       u.cdT -= dt;
       u.atk = Math.max(0, u.atk - dt * 3);
@@ -362,7 +376,7 @@ export class BattleScene {
       }
       // separation
       for (const o of this.units) {
-        if (o === u || !o.alive || o.wounded) continue;
+        if (o === u || !o.alive || o.wounded || o.flying) continue;
         const dx = u.x - o.x, dy = u.y - o.y;
         if (Math.abs(dx) > 22 || Math.abs(dy) > 16) continue;
         const d = Math.hypot(dx, dy) || 0.01;
@@ -385,8 +399,8 @@ export class BattleScene {
         if (p.kind === 'stone') {
           audio.boom();
           this.fx.push({ k: 'boom', x: p.tx, y: p.ty, t: 0, life: 0.6 });
-          for (const o of this.units) if (o.alive && o.side !== p.side && dist(o.x, o.y, p.tx, p.ty) < p.splash) this.damage(o, p.dmg * (o.isKing ? 0.5 : 1));
-        } else if (p.target && p.target.alive && dist(p.target.x, p.target.y, p.tx, p.ty) < 40) this.damage(p.target, p.dmg);
+          for (const o of this.units) if (o.alive && o.side !== p.side && !(o.flying && o.z > 50) && dist(o.x, o.y, p.tx, p.ty) < p.splash) this.damage(o, p.dmg * (o.isKing ? 0.5 : 1));
+        } else if (p.target && p.target.alive && dist(p.target.x, p.target.y - (p.target.z || 0), p.tx, p.ty) < (p.target.flying ? 80 : 40)) this.damage(p.target, p.dmg);
       }
     }
     this.proj = this.proj.filter((p) => !p.done);
@@ -408,12 +422,13 @@ export class BattleScene {
   attack(u, tg) {
     if (u.type === 'archer' || u.type === 'tower') {
       const d = dist(u.x, u.y, tg.x, tg.y);
-      this.proj.push({ kind: 'arrow', x: u.x, y: u.y - 16, tx: tg.x + rand(-6, 6), ty: tg.y - 10, t: 0, dur: 0.25 + d / 700, dmg: u.dmg, side: u.side, target: tg });
+      this.proj.push({ kind: 'arrow', x: u.x, y: u.y - 16, tx: tg.x + rand(-6, 6), ty: tg.y - 10 - (tg.z || 0), t: 0, dur: 0.25 + d / 700, dmg: u.dmg, side: u.side, target: tg });
       if (this.sfxBudget > 1 && Math.random() < 0.3) { this.sfxBudget--; audio.arrow(); }
     } else if (u.type === 'catapult') {
       const d = dist(u.x, u.y, tg.x, tg.y);
       this.proj.push({ kind: 'stone', x: u.x, y: u.y - 18, tx: tg.x + rand(-20, 20), ty: tg.y + rand(-10, 10), t: 0, dur: 0.9 + d / 900, dmg: u.dmg, side: u.side, splash: u.splash });
     } else {
+      if (tg.flying && tg.z > 50) return;   // swords can't reach a dragon in the sky
       this.damage(tg, u.dmg * rand(0.85, 1.15), u);
       if (this.sfxBudget > 1 && Math.random() < 0.35) { this.sfxBudget--; Math.random() < 0.5 ? audio.sword() : audio.hit(); }
       if (Math.random() < 0.3) this.fx.push({ k: 'spark', x: (u.x + tg.x) / 2, y: (u.y + tg.y) / 2 - 14, t: 0, life: 0.25 });
@@ -444,7 +459,7 @@ export class BattleScene {
     const { foe } = this.counts();
     if (this.king.hp <= 0) return this.finish(false, true);
     if (foe === 0) return this.finish(true);
-    if (foe <= Math.max(1, this.enemyStart * 0.12) && !this.routed) {
+    if (this.ev.kind !== 'dragon' && foe <= Math.max(1, this.enemyStart * 0.12) && !this.routed) {
       this.routed = true;
       for (const u of this.units) if (u.side === 1 && u.alive) u.fleeing = true;
       this.floatText(this.king.x, this.king.y - 80, 'The enemy flees!', '#ffd84a');
@@ -470,6 +485,7 @@ export class BattleScene {
   }
   leave() {
     if (this.over) return;
+    if (this.ev.kind === 'dragon') { this.finish(false, false); return; }
     // the rest of the fight is decided quickly by numbers
     const { mine, foe } = this.counts();
     const pm = this.units.filter((u) => u.side === 0 && u.alive && !u.isKing).reduce((a, u) => a + (UNITS[u.type] ? UNITS[u.type].power : 2), 0) * this.myRatio + this.king.hp / 400;
@@ -493,12 +509,13 @@ export class BattleScene {
   render(ctx) {
     const { W, H, dpr } = this.game;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#4f7a35'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = this.ev.kind === 'dragon' ? '#3a2e2a' : '#4f7a35'; ctx.fillRect(0, 0, W, H);
     this.cam.apply(ctx, W, H, dpr);
     ctx.drawImage(this.ground, 0, 0, FW, FH);
     // backdrop structures
     if (this.ev.kind === 'siege') this.drawWall(ctx, FW - 70, this.enemyCol);
     if (this.ev.kind === 'gate') this.drawWall(ctx, 60, PLAYER_COLOR);
+    if (this.ev.kind === 'dragon') drawSprite(ctx, volcanoSprite(), FW - 330, 175, 0.75);
     if (this.ev.kind === 'camp') for (let i = 0; i < 5; i++) { const x = FW - 120, y = 220 + i * 170; poly(ctx, [[x - 30, y + 16], [x, y - 30], [x + 30, y + 16]], '#8a6a44', OUTLINE, 1.2); }
     // objects sorted by y
     const objs = [];
@@ -506,6 +523,8 @@ export class BattleScene {
     for (const u of this.units) objs.push({ y: u.y, u });
     objs.sort((a, b) => a.y - b.y);
     for (const o of objs) {
+      if (o.d && o.d.rock) { ellipse(ctx, o.d.x, o.d.y, 16 * o.d.s, 7 * o.d.s, '#3a302c', OUTLINE, 1); ellipse(ctx, o.d.x - 3, o.d.y - 4 * o.d.s, 11 * o.d.s, 6 * o.d.s, '#5e4c44', null); continue; }
+      if (o.u && o.u.type === 'dragon') { this.drawDragonUnit(ctx, o.u); continue; }
       if (o.d) { if (o.d.bush) drawSprite(ctx, bushSprite(o.d.v), o.d.x, o.d.y, o.d.s); else drawSprite(ctx, treeSprite(o.d.k, 1), o.d.x, o.d.y, o.d.s); continue; }
       const u = o.u;
       if (u.type === 'tower') continue;
@@ -529,6 +548,15 @@ export class BattleScene {
       } else {
         drawSoldier(ctx, u.x, u.y, u.type, col, { t: this.t, moving: u.moving, face: u.face, attack: u.atk, seed: u.seed, scale: 1.15 });
       }
+    }
+    // fire breath
+    for (const u of this.units) {
+      if (u.type !== 'dragon' || !u.alive || u.state !== 'breathe') continue;
+      const mo = dragonMouth(u.face, 1);
+      const mx = u.x + mo[0], my = u.y - 22 - u.z + mo[1];
+      // the breath reaches down to the ground around the target
+      const ex = u.x + Math.cos(u.aim) * 230, ey = u.y + Math.sin(u.aim) * 230;
+      drawFlames(ctx, mx, my, Math.atan2((ey - my) / 0.85, ex - mx), Math.hypot(ex - mx, ey - my), this.t, clamp((1.8 - u.st) / 0.3, 0, 1));
     }
     // towers' archers on walls
     for (const u of this.units) if (u.type === 'tower') drawSoldier(ctx, u.x, u.y - 34, 'archer', PLAYER_COLOR, { t: this.t, attack: u.atk });
@@ -570,6 +598,106 @@ export class BattleScene {
       ctx.globalAlpha = 1;
     }
   }
+  // ------------------------------------------------------------ dragons
+  updateDragon(u, dt) {
+    u.wing += dt;
+    if (!u.alive) { u.z = Math.max(0, u.z - 260 * dt); u.fall = Math.min(1, u.fall + dt * 0.5); return; }
+    u.st -= dt;
+    const zTo = (z, sp) => { u.z += clamp(z - u.z, -sp * dt, sp * dt); };
+    const alive = this.units.filter((o) => o.side === 0 && (o.alive || o.isKing) && !o.wounded && o.type !== 'tower' && !(o.isKing && o.hp <= 0));
+    if (u.state === 'enter') {
+      zTo(150, 80);
+      u.x -= u.speed * 0.6 * dt; u.face = -1;
+      if (u.st <= 0 || u.x < FW - 260) { u.state = 'fly'; u.st = 6; u.tg = null; }
+      return;
+    }
+    if (!u.tg || (!u.tg.alive && !u.tg.isKing) || u.tg.wounded) u.tg = Math.random() < 0.3 && this.king.hp > 0 ? this.king : alive[Math.floor(Math.random() * alive.length)] || this.king;
+    const tg = u.tg;
+    if (u.state === 'fly') {
+      zTo(130, 90);
+      const side = u.x > tg.x ? 1 : -1;
+      const gx = tg.x + side * 160, gy = tg.y;
+      const d = dist(u.x, u.y, gx, gy);
+      if (d > 8) { u.x += (gx - u.x) / d * u.speed * dt; u.y += (gy - u.y) / d * u.speed * dt * 0.8; }
+      u.face = tg.x > u.x ? 1 : -1;
+      if (d < 30 || u.st <= 0) {
+        u.state = 'breathe'; u.st = 1.8; u.tick = 0;
+        u.aim = Math.atan2(tg.y - u.y, tg.x - u.x);
+        u.fx0 = tg.x; u.fy0 = tg.y;
+        audio.roar(); audio.fire();
+      }
+    } else if (u.state === 'breathe') {
+      zTo(55, 120);
+      u.face = Math.cos(u.aim) >= 0 ? 1 : -1;
+      u.tick -= dt;
+      if (u.tick <= 0 && u.st < 1.5) {
+        u.tick = 0.2;
+        for (const o of this.units) {
+          if (o.side !== 0 || o.type === 'tower' || (!o.alive && !o.isKing) || o.wounded) continue;
+          const dx = o.x - u.x, dy = o.y - u.y, dd = Math.hypot(dx, dy);
+          if (dd > 270 || dd < 10) continue;
+          let da = Math.abs(Math.atan2(dy, dx) - u.aim); if (da > Math.PI) da = 2 * Math.PI - da;
+          if (da < 0.45) this.damage(o, o.isKing ? 20 : u.dmg);
+        }
+      }
+      if (u.st <= 0) {
+        u.state = 'rest'; u.st = 3.2;
+        if (!this.restHint) { this.restHint = true; this.floatText(u.x, u.y - 90, 'The dragon lands — strike now!', '#ffd84a'); }
+      }
+    } else if (u.state === 'rest') {
+      zTo(0, 140);
+      if (u.st <= 0) { u.state = 'fly'; u.st = 6; u.tg = null; }
+    }
+    u.x = clamp(u.x, 60, FW - 60); u.y = clamp(u.y, 150, FH - 60);
+  }
+  drawDragonUnit(ctx, u) {
+    ellipse(ctx, u.x, u.y + 4, 70 - u.z * 0.15, 16 - u.z * 0.03, `rgba(0,0,0,${0.3 - u.z * 0.0008})`);
+    if (!u.alive) {
+      ctx.save(); ctx.globalAlpha = 1 - Math.max(0, u.fall - 0.6) * 1.5;
+      drawDragon(ctx, u.x, u.y - 20 - u.z, { t: 0, face: u.face, dead: true });
+      ctx.restore();
+      return;
+    }
+    const hurt = this.t - (u.hurtT || -10) < 0.12;
+    drawDragon(ctx, u.x, u.y - 22 - u.z, { t: this.t + u.seed, face: u.face, breathing: u.state === 'breathe', hurt, flap: u.state === 'rest' ? 0.2 : 1 });
+    const bw = 90;
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(u.x - bw / 2, u.y - u.z - 100, bw, 7);
+    ctx.fillStyle = '#ff6a1a'; ctx.fillRect(u.x - bw / 2, u.y - u.z - 100, bw * clamp(u.hp / u.max, 0, 1), 7);
+    if (u.state === 'rest') {
+      ctx.font = 'bold 13px Georgia, serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      ctx.strokeText('⚔️ Attack!', u.x, u.y - 108); ctx.fillStyle = '#ffd84a'; ctx.fillText('⚔️ Attack!', u.x, u.y - 108);
+    }
+  }
+  renderLavaGround() {
+    const c = document.createElement('canvas');
+    c.width = FW / 2; c.height = FH / 2;
+    const ctx = c.getContext('2d');
+    ctx.scale(0.5, 0.5);
+    const g = ctx.createLinearGradient(0, 0, 0, FH);
+    g.addColorStop(0, '#4a3c36'); g.addColorStop(1, '#5e4c42');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, FW, FH);
+    const r = mulberry32(666);
+    for (let i = 0; i < 220; i++) ellipse(ctx, r() * FW, r() * FH, 40 + r() * 90, 20 + r() * 40, r() < 0.5 ? 'rgba(0,0,0,0.08)' : 'rgba(255,200,150,0.05)');
+    const lava = (pts, w) => {
+      for (const [lw, col] of [[w + 14, 'rgba(255,90,20,0.25)'], [w, '#ff6a1a'], [w * 0.4, '#ffd24a']]) {
+        ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.stroke();
+      }
+    };
+    lava([[FW * 0.62, 0], [FW * 0.66, FH * 0.08], [FW * 0.6, FH * 0.12]], 14);
+    lava([[0, FH * 0.93], [FW * 0.25, FH * 0.97], [FW * 0.5, FH * 0.94], [FW, FH * 0.99]], 18);
+    for (let i = 0; i < 900; i++) {
+      const x = r() * FW, y = r() * FH;
+      if (r() < 0.8) ellipse(ctx, x, y, 2 + r() * 3, 1.2 + r() * 2, '#3a302c');
+      else circle(ctx, x, y, 1.5, 'rgba(255,150,60,0.8)');
+    }
+    this.ground = c;
+    this.deco = [];
+    for (let i = 0; i < 40; i++) this.deco.push({ x: r() * FW, y: i % 2 ? 110 + r() * 40 : FH - 20 - r() * 30, rock: true, s: 0.8 + r() * 0.9 });
+    for (let i = 0; i < 10; i++) this.deco.push({ x: 650 + r() * 700, y: 200 + r() * (FH - 400), rock: true, s: 1 + r() * 0.6 });
+  }
+
   hpBar(ctx, x, y, f, col) {
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x - 16, y, 32, 4);
     ctx.fillStyle = col; ctx.fillRect(x - 16, y, 32 * clamp(f, 0, 1), 4);

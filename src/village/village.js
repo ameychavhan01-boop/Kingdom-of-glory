@@ -3,7 +3,12 @@ import { G, pay, canAfford, costAfterDiscount, toast, log, gain, newId } from '.
 import { BUILDINGS, DAY_MS, MAP_N } from '../core/config.js';
 import { Camera } from '../core/input.js';
 import { N, T, tileAt, setTile, heightAt, rebuildOcc, canPlace, occ, treeAt, riverCenter, saveTiles, nearWater } from './map.js';
-import { TERRAIN, renderTerrain, WATER_LEVEL } from './terrain.js';
+import { TERRAIN, renderTerrain, WATER_LEVEL, OUTER_GROUND, renderOuterGround } from './terrain.js';
+import { OUTER, OUTER_TREES, makeOuterTrees, VOLCANO, CAVE, CAVE_DOOR, VOLCANO_DEPTH, marchRoute, ROAD_LINK } from './outland.js';
+import { treeScale, isStump, growthOf } from './trees.js';
+import { volcanoSprite, drawDragon, drawFlames, drawHoard, stumpSprite, dragonMouth } from '../art/dragon.js';
+import { drawSoldier, drawKing, drawCommander } from '../art/people.js';
+import { UNIT_ORDER, COMMANDERS } from '../core/config.js';
 import { buildingSprite, anchors, windmillBlades, waterWheel } from '../art/buildings.js';
 import { treeSprite, drawAnimal, drawBoat, drawCloud, drawBird } from '../art/nature.js';
 import { drawSprite, flag, circle, ellipse, line, poly } from '../art/draw.js';
@@ -38,8 +43,11 @@ export class VillageScene {
 
   init() {
     G.rt.bById = new Map(G.s.buildings.map((b) => [b.id, b]));
+    this.linkVolcanoRoad();
     rebuildOcc();
     renderTerrain();
+    makeOuterTrees();
+    renderOuterGround();
     fixWorkplaces();
     syncActors();
     placeInstantly(this.dayT());
@@ -47,7 +55,32 @@ export class VillageScene {
     const c = iso(17, 17);
     this.cam.x = c[0]; this.cam.y = c[1];
     this.cam.zoom = 0.85;
-    this.cam.bounds = { x0: -N * 32, x1: N * 32, y0: -50, y1: N * 32 + 40 };
+    this.cam.bounds = { x0: OUTER.x0, x1: OUTER.x1, y0: OUTER.y0, y1: OUTER.y1 };
+    this.cam.view = () => ({ W: this.game.W, H: this.game.H });
+    this.fitZoom();
+    this.cam.clamp();
+  }
+
+  // You can zoom out only until the edge of the land would show.
+  fitZoom() {
+    const { W, H } = this.game;
+    this.cam.min = Math.max(0.36, W / (OUTER.x1 - OUTER.x0), H / (OUTER.y1 - OUTER.y0)) * 1.01;
+    if (this.cam.zoom < this.cam.min) this.cam.zoom = this.cam.min;
+  }
+
+  // One-time: a dirt road from the village roads to the edge, towards the volcano.
+  linkVolcanoRoad() {
+    if (G.s.volcanoRoad) return;
+    G.s.volcanoRoad = true;
+    const [[ax, ay], [bx, by]] = ROAD_LINK;
+    for (let x = Math.floor(ax); x <= Math.floor(bx); x++) {
+      const y = Math.floor(ay + (by - ay) * (x - ax) / (bx - ax));
+      if (tileAt(x, y) !== T.GRASS && tileAt(x, y) !== T.SAND) continue;
+      if (occ[y * N + x]) continue;
+      setTile(x, y, T.PATH);
+      G.s.trees = G.s.trees.filter((t) => !(t.x === x && t.y === y));
+    }
+    saveTiles();
   }
 
   dayT() { return clamp((Date.now() - G.s.day.start) / DAY_MS, 0, 1); }
@@ -74,10 +107,11 @@ export class VillageScene {
     }
     return [gx, gy];
   }
-  onPan(dx, dy) { if (!this.night) this.cam.pan(dx, dy); }
+  onPan(dx, dy) { if (!this.night && !this.march) this.cam.pan(dx, dy); }
   onPinch(f, cx, cy) { if (!this.night) this.cam.zoomAt(f, cx, cy, this.game.W, this.game.H); }
   onTap(sx, sy) {
     if (this.night) return;
+    if (this.march) { if (this.march.phase === 'walk') this.march.fast = true; return; }
     if (this.placing) {
       const [gx, gy] = this.screenToGrid(sx, sy);
       const [w, h] = BUILDINGS[this.placing.type].size;
@@ -92,6 +126,8 @@ export class VillageScene {
       audio.click();
       this.selected = hit;
       if (hit.kind === 'p') G.hooks.openPerson(hit.id);
+      else if (hit.kind === 't') G.hooks.openTree(hit.tree);
+      else if (hit.kind === 'v') { this.selected = null; G.hooks.openVolcano(); }
       else G.hooks.openBuilding(hit.id);
     } else {
       this.selected = null;
@@ -110,6 +146,22 @@ export class VillageScene {
       if (d < bd) { bd = d; best = a; }
     }
     if (best) return { kind: 'p', id: best.pid };
+    // the volcano and its cave
+    {
+      const dx = wx - VOLCANO.x, dy = wy - VOLCANO.y;
+      const inCone = dy < 10 && dy > -350 && Math.abs(dx) < 300 * (1 - (-dy) / 420);
+      if (inCone || Math.hypot(wx - CAVE.x, wy - CAVE.y) < 70) return { kind: 'v' };
+    }
+    // trees (crowns), front-most first
+    let tree = null, tDepth = -1;
+    for (const t of G.s.trees) {
+      const gx = t.x + 0.5 + (t.ox || 0), gy = t.y + 0.5 + (t.oy || 0);
+      const [x, y0] = iso(gx, gy);
+      const y = y0 - heightAt(gx, gy);
+      const sc = isStump(t) ? 0.5 : treeScale(t);
+      const r = 20 * Math.max(0.6, sc);
+      if (Math.abs(wx - x) < r && wy < y + 6 && wy > y - 62 * Math.max(0.35, sc) && gx + gy > tDepth) { tree = t; tDepth = gx + gy; }
+    }
     // buildings by silhouette, front-most first
     const list = [...G.s.buildings].sort((a, b) => (b.x + b.y + BUILDINGS[b.type].size[0]) - (a.x + a.y + BUILDINGS[a.type].size[0]));
     for (const b of list) {
@@ -118,8 +170,12 @@ export class VillageScene {
       const bh = BODY[b.type] || 38;
       const T0 = iso(b.x, b.y), R = iso(b.x + w, b.y), B = iso(b.x + w, b.y + h), L = iso(b.x, b.y + h);
       const pts = [[L[0], L[1] - hb - bh], [T0[0], T0[1] - hb - bh], [R[0], R[1] - hb - bh], [R[0], R[1] - hb], [B[0], B[1] - hb], [L[0], L[1] - hb]];
-      if (pointInPoly(wx, wy, pts)) return { kind: 'b', id: b.id };
+      if (pointInPoly(wx, wy, pts)) {
+        if (tree && tDepth > b.x + b.y + (w + h) / 2) break;
+        return { kind: 'b', id: b.id };
+      }
     }
+    if (tree) return { kind: 't', tree };
     return null;
   }
 
@@ -191,7 +247,7 @@ export class VillageScene {
       return true;
     }
     if (def.tree) {
-      G.s.trees.push({ x: p.x, y: p.y, k: pick(['oak', 'oak', 'birch', 'pine', 'apple']), ox: 0, oy: 0, s: 0.95 });
+      G.s.trees.push({ x: p.x, y: p.y, k: pick(['oak', 'oak', 'birch', 'pine', 'apple']), ox: 0, oy: 0, s: 0.95, g: 0.3 });
       rebuildOcc();
       this.puff(p.x + 0.5, p.y + 0.5, 4);
       this.updatePlacingUI();
@@ -242,6 +298,12 @@ export class VillageScene {
     this.t += dt;
     const dayT = this.dayT();
     G.rt.festival = festivalActive();
+    this.fitZoom();
+    if (this.march) this.updateMarch(dt);
+    if (this.felled) { this.felled.t += dt; if (this.felled.t > 1.2) this.felled = null; }
+    // smoke and sparks from the volcano
+    if (Math.random() < dt * 2.2) this.particles.push({ x: VOLCANO.x + rand(-30, 30), y: VOLCANO.y - 345, vx: rand(6, 16), vy: rand(-26, -14), life: rand(4, 7), max: 7, r: rand(10, 18), c: 'vsmoke' });
+    if (Math.random() < dt * 1.5) for (let i = 0; i < 4; i++) this.particles.push({ x: VOLCANO.x + rand(-25, 25), y: VOLCANO.y - 340, vx: rand(-40, 40), vy: rand(-110, -60), life: rand(0.8, 1.4), max: 1.4, r: 2, c: 'spark' });
     if (this.terrainDirty) { this.terrainDirty = false; renderTerrain(); }
     if (!this.night) {
       updateActors(dt, dayT, this.t);
@@ -268,9 +330,10 @@ export class VillageScene {
       p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt;
       if (p.c === 'spark') p.vy += 160 * dt;
       if (p.c === 'smoke') { p.r += dt * 4; p.vx += dt * 3; }
+      if (p.c === 'vsmoke') { p.r += dt * 7; p.vx += dt * 2; }
     }
     this.particles = this.particles.filter((p) => p.life > 0);
-    if (this.particles.length > 260) this.particles.splice(0, this.particles.length - 260);
+    if (this.particles.length > 320) this.particles.splice(0, this.particles.length - 320);
     // chimney smoke & forge sparks
     if (!this.night || this.night.t < 2) {
       for (const b of G.s.buildings) {
@@ -304,7 +367,7 @@ export class VillageScene {
     }
     for (const b of this.birds) { b.x += b.v * dt; b.t += dt; }
     this.birds = this.birds.filter((b) => Math.abs(b.x) < N * 32 + 200);
-    for (const c of this.clouds) { c.x += c.v * dt; if (c.x > 2200) c.x = -2200; }
+
   }
 
   anchorWorld(b, a) {
@@ -330,7 +393,7 @@ export class VillageScene {
     n.t += dt;
     // pull the camera back to see the whole village
     const target = iso(N / 2, N / 2);
-    const fit = Math.min(this.game.W / (N * 64 + 120), this.game.H / (N * 32 + 220));
+    const fit = Math.max(this.cam.min, Math.min(this.game.W / (N * 64 + 120), this.game.H / (N * 32 + 220)));
     const k = easeInOut(clamp(n.t / 1.2, 0, 1)) * (1 - easeInOut(clamp((n.t - 4.4) / 0.6, 0, 1)));
     this.cam.x = lerp(n.cam0.x, target[0], k);
     this.cam.y = lerp(n.cam0.y, target[1] + 10, k);
@@ -388,8 +451,13 @@ export class VillageScene {
     const z = this.cam.zoom;
     const [vx0, vy0] = this.cam.toWorld(0, 0, W, H);
     const [vx1, vy1] = this.cam.toWorld(W, H, W, H);
-    // clouds behind the island
-    for (const c of this.clouds) drawCloud(ctx, c.x, c.y + 400, c.s, dark > 0.3 ? 0.15 : 0.7);
+    // the land around the village
+    {
+      const S = OUTER_GROUND.scale;
+      const sx0 = Math.max(OUTER.x0, vx0 - 4), sy0 = Math.max(OUTER.y0, vy0 - 4);
+      const sx1 = Math.min(OUTER.x1, vx1 + 4), sy1 = Math.min(OUTER.y1, vy1 + 4);
+      if (sx1 > sx0 && sy1 > sy0) ctx.drawImage(OUTER_GROUND.canvas, (sx0 - OUTER.x0) * S, (sy0 - OUTER.y0) * S, (sx1 - sx0) * S, (sy1 - sy0) * S, sx0, sy0, sx1 - sx0, sy1 - sy0);
+    }
     // terrain
     {
       // draw only the visible part of the big ground image
@@ -401,8 +469,10 @@ export class VillageScene {
     this.drawWater(ctx, vx0, vy0, vx1, vy1, dark);
 
     const lit = dayT > 0.88 || (n && true);
-    // ground layer buildings
     const inView = (x, y, m = 200) => x > vx0 - m && x < vx1 + m && y > vy0 - m && y < vy1 + m * 1.5;
+    // forests behind the village
+    for (const t of OUTER_TREES.back) if (inView(t.x, t.y, 70)) drawSprite(ctx, treeSprite(t.k, t.v), t.x, t.y, t.s);
+    // ground layer buildings
     for (const b of G.s.buildings) {
       if (!GROUND_LAYER.has(b.type)) continue;
       const [x, y] = iso(b.x, b.y);
@@ -423,6 +493,7 @@ export class VillageScene {
       const gx = t.x + 0.5 + (t.ox || 0), gy = t.y + 0.5 + (t.oy || 0);
       const [x, y] = iso(gx, gy);
       if (!inView(x, y, 80)) return;
+      if (this.felled && this.felled.tree === t) return;
       objs.push({ d: gx + gy, k: 1, t, x, y: y - heightAt(gx, gy) });
     });
     for (const p of G.s.people) {
@@ -453,7 +524,11 @@ export class VillageScene {
         this.drawBuildingAnim(ctx, b, hb);
       } else if (o.k === 1) {
         const t = o.t;
-        drawSprite(ctx, treeSprite(t.k, (t.x * 7 + t.y) % 3), o.x, o.y, t.s || 1);
+        if (isStump(t)) drawSprite(ctx, stumpSprite(), o.x, o.y, 1);
+        else {
+          if (growthOf(t) < 1) ellipse(ctx, o.x, o.y + 1, 6, 2.4, 'rgba(120,85,45,0.45)');
+          drawSprite(ctx, treeSprite(t.k, (t.x * 7 + t.y) % 3), o.x, o.y, treeScale(t));
+        }
       } else if (o.k === 2) {
         const a = o.a;
         if (sel && sel.kind === 'p' && sel.id === o.p.id) ellipse(ctx, o.x, o.y, 11, 5, 'rgba(255,216,74,0.5)', '#ffd84a', 1.5);
@@ -467,12 +542,35 @@ export class VillageScene {
         drawBoat(ctx, o.x, o.y, this.t, o.boat.fisher, o.boat.flip);
       }
     }
+    // a tree that was just chopped falls over
+    if (this.felled) {
+      const f = this.felled, k = Math.min(1, f.t / 0.7);
+      ctx.save(); ctx.globalAlpha = 1 - Math.max(0, (f.t - 0.7) / 0.5);
+      ctx.translate(f.x, f.y); ctx.rotate(k * k * 1.45 * f.dir);
+      drawSprite(ctx, treeSprite(f.k, f.v), 0, 0, f.s);
+      ctx.restore();
+    }
+    // forests, volcano and cave in front of the village
+    let volcanoDrawn = false;
+    for (const t of OUTER_TREES.front) {
+      if (!volcanoDrawn && t.gx + t.gy > VOLCANO_DEPTH) { this.drawVolcano(ctx, inView); volcanoDrawn = true; }
+      if (inView(t.x, t.y, 70)) drawSprite(ctx, treeSprite(t.k, t.v), t.x, t.y, t.s);
+    }
+    if (!volcanoDrawn) this.drawVolcano(ctx, inView);
+    if (this.march) this.drawMarch(ctx);
     // placement ghost
     if (this.placing) this.drawGhost(ctx);
     // particles
     for (const p of this.particles) {
       const a = clamp(p.life / p.max, 0, 1);
       if (p.c === 'smoke') circle(ctx, p.x, p.y, p.r, `rgba(235,235,235,${0.45 * a})`);
+      else if (p.c === 'vsmoke') circle(ctx, p.x, p.y, p.r, `rgba(80,70,66,${0.42 * a})`);
+      else if (p.c === 'chip') circle(ctx, p.x, p.y, p.r, `rgba(190,140,80,${a})`);
+      else if (p.c === 'text') {
+        ctx.globalAlpha = a; ctx.font = 'bold 15px Georgia, serif'; ctx.textAlign = 'center';
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.strokeText(p.text, p.x, p.y);
+        ctx.fillStyle = '#ffe9a8'; ctx.fillText(p.text, p.x, p.y); ctx.globalAlpha = 1;
+      }
       else if (p.c === 'dust') circle(ctx, p.x, p.y, p.r, `rgba(210,180,130,${0.6 * a})`);
       else if (p.c === 'spark') circle(ctx, p.x, p.y, p.r, `rgba(255,${180 + Math.random() * 60 | 0},80,${a})`);
       else if (p.c === 'lantern') { circle(ctx, p.x, p.y, p.r * 2.4, `rgba(255,200,90,${0.25 * a})`); circle(ctx, p.x, p.y, p.r, `rgba(255,170,60,${a})`); }
@@ -492,6 +590,7 @@ export class VillageScene {
     } else {
       this.drawNightOverlay(ctx, dark);
     }
+    if (this.march) this.drawMarchCaption(ctx);
   }
 
   lightOff(b) {
@@ -584,7 +683,7 @@ export class VillageScene {
 
   drawWater(ctx, vx0, vy0, vx1, vy1, dark) {
     ctx.save();
-    for (let gx = 0; gx < N; gx += 1) {
+    for (let gx = -70; gx < N + 70; gx += 1) {
       const c = riverCenter(gx + 0.5);
       for (let k = -1; k <= 1; k++) {
         const ph = this.t * 0.8 + gx * 0.7 + k * 2.1;
@@ -693,6 +792,187 @@ export class VillageScene {
     ctx.fillStyle = 'rgba(255,255,255,0.9)';
     ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center';
     ctx.fillText(ok ? '✔' : '✖', c[0], c[1] - hb + 5);
+  }
+
+  // ------------------------------------------------------------ trees
+  fellTree(t) {
+    const gx = t.x + 0.5 + (t.ox || 0), gy = t.y + 0.5 + (t.oy || 0);
+    const [x, y] = iso(gx, gy);
+    const h = heightAt(gx, gy);
+    this.felled = { tree: t, x, y: y - h, k: t.k, v: (t.x * 7 + t.y) % 3, s: treeScale(t), t: 0, dir: Math.random() < 0.5 ? -1 : 1 };
+    for (let i = 0; i < 12; i++) this.particles.push({ x: x + rand(-6, 6), y: y - h - rand(4, 16), vx: rand(-50, 50), vy: rand(-90, -30), life: rand(0.5, 0.9), max: 0.9, r: rand(1.2, 2.4), c: 'chip' });
+  }
+  floatText(x, y, text) { this.particles.push({ x, y, vx: 0, vy: -24, life: 1.6, max: 1.6, r: 0, c: 'text', text }); }
+
+  // ------------------------------------------------------------ Mount Emberfang
+  drawVolcano(ctx, inView) {
+    if (!inView(VOLCANO.x, VOLCANO.y - 200, 420)) return;
+    const slain = G.s.dragons && G.s.dragons.slain;
+    drawSprite(ctx, volcanoSprite(), VOLCANO.x, VOLCANO.y);
+    // glowing crater
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const pulse = 0.45 + Math.sin(this.t * 2.2) * 0.15;
+    const g = ctx.createRadialGradient(VOLCANO.x, VOLCANO.y - 340, 5, VOLCANO.x, VOLCANO.y - 340, 110);
+    g.addColorStop(0, `rgba(255,170,60,${pulse})`); g.addColorStop(1, 'rgba(255,80,20,0)');
+    ctx.fillStyle = g; ctx.fillRect(VOLCANO.x - 110, VOLCANO.y - 450, 220, 220);
+    ctx.restore();
+    if (!slain) {
+      drawHoard(ctx, CAVE.x, CAVE.y - 6, this.t);
+      // a dragon circles high over the mountain
+      if (!this.march) {
+        const a = this.t * 0.45;
+        const dx = VOLCANO.x + Math.cos(a) * 170, dy = VOLCANO.y - 440 + Math.sin(a) * 45;
+        drawDragon(ctx, dx, dy, { t: this.t, face: -Math.sin(a) >= 0 ? 1 : -1, scale: 0.42 });
+      }
+      // sign
+      if (this.march) return;
+      const b = Math.sin(this.t * 3) * 4;
+      ctx.font = 'bold 15px Georgia, serif'; ctx.textAlign = 'center';
+      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(40,20,10,0.85)';
+      const lab = '🐉 Dragon\'s Hoard — tap me!';
+      ctx.strokeText(lab, CAVE.x, CAVE.y - 78 + b); ctx.fillStyle = '#ffd84a'; ctx.fillText(lab, CAVE.x, CAVE.y - 78 + b);
+    } else {
+      ctx.font = 'bold 13px Georgia, serif'; ctx.textAlign = 'center';
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(40,20,10,0.8)';
+      ctx.strokeText('🏆 Dragons slain', CAVE.x, CAVE.y - 70); ctx.fillStyle = '#fff4d6'; ctx.fillText('🏆 Dragons slain', CAVE.x, CAVE.y - 70);
+    }
+  }
+
+  // The King and the army march from the castle to the volcano; near the cave the dragons attack.
+  startMarch(ev) {
+    G.hooks.closePanels && G.hooks.closePanels();
+    this.placing = null; this.updatePlacingUI();
+    this.selected = null;
+    const pts = marchRoute();
+    const segs = [];
+    let total = 0;
+    for (let i = 0; i < pts.length - 1; i++) { const l = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]); segs.push(l); total += l; }
+    // the column: King, commanders, then soldiers (a few sprites, like the battle)
+    const party = [{ kind: 'king', gap: 0 }];
+    let gap = 34;
+    for (const id of ev.mine) {
+      const c = G.s.commanders.find((x) => x.id === id);
+      const def = COMMANDERS.find((x) => x.id === id);
+      party.push({ kind: 'cmd', cape: def.look.cape, gap, side: party.length % 2 ? 7 : -7 }); gap += 26;
+      const tot = UNIT_ORDER.reduce((a, u) => a + (c.troops[u] || 0), 0);
+      for (const u of UNIT_ORDER) {
+        const n = Math.min(5, Math.ceil((c.troops[u] || 0) / Math.max(1, tot) * 5));
+        for (let i = 0; i < n; i++) { party.push({ kind: u, gap, side: i % 2 ? 9 : -9 }); gap += i % 2 ? 20 : 0; }
+      }
+      gap += 18;
+    }
+    this.march = { ev, t: 0, s: 0, pts, segs, total, party, phase: 'walk', fast: false, z0: this.cam.zoom, dragons: [] };
+    G.hooks.hud && G.hooks.hud(false);
+    audio.horn();
+  }
+  routeAt(s) {
+    const m = this.march;
+    s = clamp(s, 0, m.total);
+    for (let i = 0; i < m.segs.length; i++) {
+      if (s <= m.segs[i] || i === m.segs.length - 1) {
+        const k = m.segs[i] ? clamp(s / m.segs[i], 0, 1) : 0;
+        const a = m.pts[i], b = m.pts[i + 1];
+        return { x: a[0] + (b[0] - a[0]) * k, y: a[1] + (b[1] - a[1]) * k, dx: b[0] - a[0], dy: b[1] - a[1] };
+      }
+      s -= m.segs[i];
+    }
+    return { x: m.pts[0][0], y: m.pts[0][1], dx: 1, dy: 0 };
+  }
+  updateMarch(dt) {
+    const m = this.march;
+    m.t += dt;
+    const stopAt = m.total - 190;
+    if (m.phase === 'walk') {
+      m.s += dt * (m.fast ? 900 : 300);
+      if (m.s >= stopAt) {
+        m.s = stopAt; m.phase = 'dragons'; m.t = 0;
+        audio.roar(); setTimeout(() => audio.roar(), 900);
+        const lead = this.routeAt(m.s);
+        for (let i = 0; i < 3; i++) m.dragons.push({ i, x: CAVE.x, y: CAVE.y, tx: lead.x + 120 + i * 70, ty: lead.y - 160 - i * 40 });
+      }
+      const k = this.routeAt(m.s);
+      this.cam.x += (k.x + 60 - this.cam.x) * Math.min(1, dt * 3);
+      this.cam.y += (k.y - 40 - this.cam.y) * Math.min(1, dt * 3);
+      this.cam.zoom += (Math.max(this.cam.min, 0.9) - this.cam.zoom) * Math.min(1, dt * 1.5);
+    } else {
+      // the dragons burst out of the cave and swoop at the army
+      for (const d of m.dragons) {
+        const k = clamp((m.t - d.i * 0.45) / 1.6, 0, 1);
+        d.cx = lerp(CAVE.x, d.tx, easeInOut(k)) + Math.sin(m.t * 2 + d.i) * 20 * k;
+        d.cy = lerp(CAVE.y, d.ty, easeInOut(k)) - Math.sin(k * Math.PI) * 80;
+        d.face = d.tx < CAVE.x ? -1 : 1;
+      }
+      const lead = this.routeAt(m.s);
+      this.cam.x += ((lead.x + CAVE.x) / 2 - this.cam.x) * Math.min(1, dt * 2);
+      this.cam.y += ((lead.y + CAVE.y) / 2 - 80 - this.cam.y) * Math.min(1, dt * 2);
+      this.cam.zoom += (Math.max(this.cam.min, 0.75) - this.cam.zoom) * Math.min(1, dt * 2);
+      if (m.t > 3.4 && !m.done) {
+        m.done = true;
+        const ev = m.ev;
+        this.march = null;
+        G.hooks.hud && G.hooks.hud(true);
+        this.game.startBattle(ev);
+      }
+    }
+    this.cam.clamp();
+  }
+  drawMarch(ctx) {
+    const m = this.march;
+    const items = [];
+    for (const p of m.party) {
+      const s = m.s - p.gap;
+      if (s < 0) continue;
+      const r = this.routeAt(s);
+      const len = Math.hypot(r.dx, r.dy) || 1;
+      const nx = -r.dy / len, ny = r.dx / len;
+      items.push({ p, x: r.x + nx * (p.side || 0), y: r.y + ny * (p.side || 0) * 0.5, face: r.dx >= 0 ? 1 : -1 });
+    }
+    items.sort((a, b) => a.y - b.y);
+    const moving = m.phase === 'walk';
+    for (const it of items) {
+      const o = { t: this.t + (it.p.gap || 0) * 0.01, moving, face: it.face };
+      if (it.p.kind === 'king') {
+        ctx.save(); ctx.translate(it.x, it.y); ctx.scale(0.72, 0.72);
+        ellipse(ctx, 0, 2, 16, 6, 'rgba(255,216,74,0.35)', '#ffd84a', 1.5);
+        drawKing(ctx, 0, 0, o); ctx.restore();
+      } else if (it.p.kind === 'cmd') {
+        ctx.save(); ctx.translate(it.x, it.y); ctx.scale(0.8, 0.8); drawCommander(ctx, 0, 0, it.p.cape, o); ctx.restore();
+      } else drawSoldier(ctx, it.x, it.y, it.p.kind, '#2f6fd1', { ...o, scale: 0.8, seed: it.p.gap });
+    }
+    // banner over the King
+    const k = this.routeAt(m.s);
+    flag(ctx, k.x - 10, k.y - 40, '#2f6fd1', this.t, 1.1);
+    for (const d of m.dragons) {
+      if (d.cx === undefined) continue;
+      drawDragon(ctx, d.cx, d.cy, { t: this.t + d.i, face: d.face, scale: 0.75 });
+      if (m.t > 1.6 + d.i * 0.4 && m.t < 3.2 && d.i !== 1) {
+        const mo = dragonMouth(d.face, 0.75);
+        drawFlames(ctx, d.cx + mo[0], d.cy + mo[1], Math.atan2(k.y - d.cy, k.x - d.cx) + (d.i - 1) * 0.3, 150, this.t, 1);
+      }
+    }
+  }
+  drawMarchCaption(ctx) {
+    const { W, H } = this.game;
+    const m = this.march;
+    const text = m.phase === 'walk' ? '👑 The King marches to Mount Emberfang...' : '🔥 The Fire Dragons attack!';
+    ctx.save();
+    ctx.font = `bold ${Math.round(Math.min(W, H) * 0.045)}px Georgia, 'Times New Roman', serif`;
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(30,20,10,0.8)';
+    ctx.strokeText(text, W / 2, H * 0.14);
+    ctx.fillStyle = m.phase === 'walk' ? '#fff4d6' : '#ffb14a'; ctx.fillText(text, W / 2, H * 0.14);
+    if (m.phase === 'walk' && !m.fast) {
+      ctx.font = `bold ${Math.round(Math.min(W, H) * 0.024)}px sans-serif`;
+      ctx.lineWidth = 4; ctx.strokeText('Tap to march faster', W / 2, H * 0.14 + 34);
+      ctx.fillStyle = '#fff'; ctx.fillText('Tap to march faster', W / 2, H * 0.14 + 34);
+    }
+    ctx.restore();
+  }
+
+  focusVolcano() {
+    this.cam.x = CAVE.x - 200; this.cam.y = CAVE.y - 120;
+    this.cam.zoom = Math.max(this.cam.min, 0.7);
+    this.cam.clamp();
   }
 
   // building helpers for UI

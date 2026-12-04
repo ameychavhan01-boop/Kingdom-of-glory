@@ -24,6 +24,7 @@ export function workSpot(b, p) {
     case 'lumber': {
       let best = null, bd = 1e9;
       for (const t of G.s.trees) {
+        if (t.st || t.g !== undefined) continue;
         const d = Math.hypot(t.x - x, t.y - y);
         if (d < 7 && d < bd && chance(0.6)) { bd = d; best = t; }
       }

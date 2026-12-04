@@ -21,6 +21,10 @@ forest bandits. No ads, no payments, works offline.
 - **Day & night** — a day lasts 20 minutes; tap Sleep for a 5-second night scene and a new dawn.
 - **World map** — three rival kingdoms (run by the computer) and bandit camps; live marching armies.
 - **Army** — Swordsmen, Archers, Knights, Catapults; 10 named commanders (they never die).
+- **Living land** — the village sits in wide meadows and forests (no more floating island). Tap a tree to chop it
+  for wood; stumps sprout again, saplings grow, and new trees appear by themselves.
+- **Mount Emberfang** — a lava volcano on the right with a dragon treasure cave. Tap it to march there with the
+  King and your army; three Fire Dragons attack. Kill them all to win a huge treasure (one time only).
 - **Battles** — watch on the map or fight on the battlefield as the King with your own sword.
   Defeat a rival king, then choose to take his kingdom or spare him and take his treasure.
 

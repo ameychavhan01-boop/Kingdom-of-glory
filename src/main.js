@@ -12,6 +12,8 @@ import { syncActors } from './village/villagers.js';
 import { maybeNewRequest } from './village/requests.js';
 import { worldTick, autoResolve, applyBattle } from './world/worldsim.js';
 import { rebuildOcc, N, T, tileAt, occ, treeAt, canPlace } from './village/map.js';
+import { treeTick, chopTree, canChop } from './village/trees.js';
+import { dragonParty } from './world/worldsim.js';
 import { initUI, refreshHUD, showTitle, welcomeDialog, awayDialog, battleResult, renderWorldUI, newDayDialog, closePanels } from './ui/ui.js';
 import { fmt, rand, pick } from './core/util.js';
 
@@ -99,6 +101,7 @@ class Game {
     computeRates();
     const before = { ...G.s.res };
     economyTick(Math.min(elapsed, 4 * 3600 * 1000) / 1000);
+    treeTick(Math.min(elapsed, 6 * 3600 * 1000) / 1000);
     const events = lifeTick(elapsed, true);
     syncActors();
     const mins = Math.round(elapsed / 60000);
@@ -143,6 +146,7 @@ class Game {
     computeRates();
     economyTick(dt);
     happinessTick(dt);
+    treeTick(dt);
     this.lifeAcc += dt;
     if (this.lifeAcc >= 15) { lifeTick(this.lifeAcc * 1000); this.lifeAcc = 0; syncActors(); }
     if (this.sceneName === 'village' && !this.village.night) maybeNewRequest();
@@ -203,8 +207,13 @@ class Game {
       this.battle = null;
       this.sceneName = 'battle';
       G.hooks.hud(true);
-      this.switchScene('world');
-      this.world.focus(ev.x, ev.y);
+      if (ev.kind === 'dragon') {
+        this.switchScene('village');
+        this.village.focusVolcano();
+      } else {
+        this.switchScene('world');
+        this.world.focus(ev.x, ev.y);
+      }
       this.finishBattle(ev, outcome);
     }, 1400);
   }
@@ -231,6 +240,27 @@ class Game {
     saveGame();
   }
 
+  // ------------------------------------------------------------ dragons & trees
+  // The King and every commander at the castle march to Mount Emberfang.
+  startDragonQuest() {
+    if (G.rt.battlePending || (G.s.dragons && G.s.dragons.slain)) return false;
+    if (this.sceneName !== 'village') this.switchScene('village');
+    const ev = { kind: 'dragon', mine: dragonParty().map((c) => c.id), enemy: { dragon: 3 }, x: 0, y: 0 };
+    G.rt.battlePending = ev;   // pauses the world map while we are away
+    this.village.startMarch(ev);
+    return true;
+  }
+  chop(tree) {
+    if (!canChop(tree)) return 0;
+    this.village.fellTree(tree);
+    const wood = chopTree(tree);
+    audio.chop();
+    const gx = tree.x + 0.5, gy = tree.y + 0.5;
+    this.village.floatText((gx - gy) * 32, (gx + gy) * 16 - 50, `+${wood} 🪵`);
+    refreshHUD();
+    return wood;
+  }
+
   // ------------------------------------------------------------ helpers for UI / requests
   peopleChanged() { syncActors(); refreshHUD(); }
   plantTrees(n) {
@@ -238,7 +268,7 @@ class Game {
     for (let tries = 0; tries < 400 && placed < n; tries++) {
       const x = Math.floor(rand(2, N - 2)), y = Math.floor(rand(2, N - 2));
       if (tileAt(x, y) !== T.GRASS || occ[y * N + x] || treeAt[y * N + x]) continue;
-      G.s.trees.push({ x, y, k: pick(['oak', 'birch', 'pine', 'apple']), ox: 0, oy: 0, s: 0.8 });
+      G.s.trees.push({ x, y, k: pick(['oak', 'birch', 'pine', 'apple']), ox: 0, oy: 0, s: 0.9, g: 0.2 });
       placed++;
     }
     rebuildOcc();
