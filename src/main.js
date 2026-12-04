@@ -310,6 +310,19 @@ window.__game = game; // handy for debugging
 game.boot();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {}));
+  // A new version was installed: save and reload so the update shows at once (never in the middle of a battle).
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    const go = () => {
+      if (game.sceneName === 'battle' || (game.village && game.village.march)) return setTimeout(go, 2000);
+      reloading = true;
+      if (game.playing) saveGame();
+      location.reload();
+    };
+    go();
+  });
 }
 export { DAY_MS, fixWorkplaces };
