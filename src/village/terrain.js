@@ -1,11 +1,12 @@
 // Pre-renders the village ground (grass, hills, river, paths, bridge, island cliffs) into one canvas.
 import { N, T, tileAt, heightAt, occ } from './map.js';
+import { tileAny, OUTER, OUTER_ROAD, ROAD_LINK, forOuterTiles, T_ASH, VOLCANO, inAsh } from './outland.js';
 import { fbm, mix, shade, clamp, mulberry32 } from '../core/util.js';
 import { line, poly, circle, ellipse, OUTLINE } from '../art/draw.js';
 
 export const TERRAIN = { canvas: null, x0: 0, y0: 0, scale: 1.4, w: 0, h: 0 };
 const WATER_Z = -5;
-const CLIFF = 70;
+const CLIFF = 0;
 
 const hc = new Map();
 function H(x, y) {
@@ -14,15 +15,17 @@ function H(x, y) {
   if (v === undefined) {
     // water tiles and their corners sit lower
     let wet = false;
-    for (const [dx, dy] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) if (tileAt(x + dx, y + dy) === T.WATER || tileAt(x + dx, y + dy) === T.BRIDGE) wet = true;
+    for (const [dx, dy] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) { const t = tileAny(x + dx, y + dy); if (t === T.WATER || t === T.BRIDGE) wet = true; }
     let all = true;
-    for (const [dx, dy] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) { const t = tileAt(x + dx, y + dy); if (t >= 0 && t !== T.WATER && t !== T.BRIDGE) all = false; }
+    for (const [dx, dy] of [[0, 0], [-1, 0], [0, -1], [-1, -1]]) { const t = tileAny(x + dx, y + dy); if (t !== T.WATER && t !== T.BRIDGE) all = false; }
     v = all ? WATER_Z : wet ? -1 : heightAt(x, y);
     hc.set(k, v);
   }
   return v;
 }
 export function groundZ(gx, gy) { return heightAt(gx, gy); }
+export const cornerH = (x, y) => H(x, y);
+export function clearHeightCache() { hc.clear(); }
 
 const P = (x, y, z) => [(x - y) * 32, (x + y) * 16 - z];
 
@@ -41,44 +44,7 @@ export function renderTerrain() {
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   TERRAIN.canvas = c; TERRAIN.x0 = minX; TERRAIN.y0 = minY; TERRAIN.w = maxX - minX; TERRAIN.h = maxY - minY;
 
-  // --- island cliffs (front edges) ---
-  const cliff = (pts) => {
-    const top = pts.map(([x, y]) => P(x, y, H(x, y)));
-    const bot = pts.map(([x, y]) => P(x, y, -CLIFF - Math.sin(x * 1.7 + y) * 6)).reverse();
-    const all = top.concat(bot);
-    const g = ctx.createLinearGradient(0, top[0][1], 0, top[0][1] + CLIFF + 60);
-    g.addColorStop(0, '#8a6a44'); g.addColorStop(0.5, '#6e5236'); g.addColorStop(1, '#4a3826');
-    poly(ctx, all, g, OUTLINE, 1.2);
-    // strata
-    for (let k = 1; k < 4; k++) {
-      ctx.beginPath();
-      top.forEach((p, i) => { const y = p[1] + k * 16 + Math.sin(i * 0.9 + k) * 3; i ? ctx.lineTo(p[0], y) : ctx.moveTo(p[0], y); });
-      ctx.strokeStyle = 'rgba(40,25,15,0.35)'; ctx.lineWidth = 1.4; ctx.stroke();
-    }
-    // stones
-    const rng = mulberry32(pts.length * 13 + pts[0][0]);
-    for (let i = 0; i < pts.length * 2; i++) {
-      const p = top[Math.floor(rng() * top.length)];
-      ellipse(ctx, p[0] + (rng() - 0.5) * 20, p[1] + 14 + rng() * (CLIFF - 10), 4 + rng() * 4, 3 + rng() * 2, rng() < 0.5 ? '#7d6448' : '#9a7d58', 'rgba(40,25,15,0.4)', 0.6);
-    }
-    // grass lip
-    ctx.beginPath();
-    top.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1] + 3) : ctx.moveTo(p[0], p[1] + 3)));
-    ctx.strokeStyle = '#6fa548'; ctx.lineWidth = 6; ctx.stroke();
-  };
-  const left = [], right = [];
-  for (let x = 0; x <= N; x += 0.5) left.push([x, N]);
-  for (let y = N; y >= 0; y -= 0.5) right.push([N, y]);
-  cliff(left);
-  cliff(right);
-  // river waterfall off the island edges
-  for (const [gx, gy] of waterEdges()) {
-    const p = P(gx, gy, WATER_Z);
-    const g = ctx.createLinearGradient(0, p[1], 0, p[1] + CLIFF + 40);
-    g.addColorStop(0, 'rgba(110,180,230,0.95)'); g.addColorStop(1, 'rgba(200,235,255,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(p[0] - 22, p[1], 44, CLIFF + 40);
-  }
+  // (the village no longer floats: the land carries on past its edges, see outland.js)
 
   // --- tiles ---
   for (let d = 0; d <= 2 * N - 2; d++) {
@@ -189,13 +155,97 @@ export function renderTerrain() {
   }
 }
 
-// water tiles touching the island's front edges (for waterfalls)
-function waterEdges() {
-  const out = [];
-  for (let x = 0; x < N; x++) if (tileAt(x, N - 1) === T.WATER) out.push([x + 0.5, N]);
-  for (let y = 0; y < N; y++) if (tileAt(N - 1, y) === T.WATER) out.push([N, y + 0.5]);
-  return out;
-}
 function riverMid(gx) { return 27 + 2.2 * Math.sin(gx * 0.2) + 1.0 * Math.sin(gx * 0.47 + 1.3); }
 
 export const WATER_LEVEL = WATER_Z;
+
+// ---- Land outside the village -------------------------------------------------------------
+// Drawn once into a lower-resolution canvas (meadows, river, the road to the volcano, scorched ground).
+export const OUTER_GROUND = { canvas: null, scale: 0.7 };
+export function renderOuterGround() {
+  hc.clear();
+  const S = OUTER_GROUND.scale;
+  const W = Math.ceil((OUTER.x1 - OUTER.x0) * S), Hh = Math.ceil((OUTER.y1 - OUTER.y0) * S);
+  const c = OUTER_GROUND.canvas || document.createElement('canvas');
+  c.width = W; c.height = Hh;
+  const ctx = c.getContext('2d');
+  ctx.setTransform(S, 0, 0, S, -OUTER.x0 * S, -OUTER.y0 * S);
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.fillStyle = '#86c05a';
+  ctx.fillRect(OUTER.x0, OUTER.y0, OUTER.x1 - OUTER.x0, OUTER.y1 - OUTER.y0);
+  OUTER_GROUND.canvas = c;
+
+  // tiles, back to front (the village is drawn on top of its own part later)
+  forOuterTiles((x, y) => {
+    const t = tileAny(x, y);
+    const hT = H(x, y), hR = H(x + 1, y), hB = H(x + 1, y + 1), hL = H(x, y + 1);
+    const pts = [P(x, y, hT), P(x + 1, y, hR), P(x + 1, y + 1, hB), P(x, y + 1, hL)];
+    const dhdx = (hR + hB - hT - hL) / 2, dhdy = (hL + hB - hT - hR) / 2;
+    const f = 1 + clamp(0.012 * dhdx - 0.007 * dhdy, -0.22, 0.22);
+    let col;
+    if (t === T.WATER || t === T.BRIDGE) {
+      const depth = Math.abs((y + 0.5) - riverMid(x + 0.5));
+      col = mix('#3a8fd0', '#5fb3e6', clamp(depth / 1.6, 0, 1));
+    } else if (t === T.SAND) {
+      col = shade(mix('#e3cf96', '#d8c084', fbm(x * 0.4, y * 0.4, 3)), f);
+    } else if (t === T_ASH) {
+      const [wx, wy] = P(x + 0.5, y + 0.5, 0);
+      const k = clamp(Math.hypot((wx - VOLCANO.x) / 400, (wy - VOLCANO.y + 20) / 200), 0, 1);
+      col = shade(mix(mix('#4a3c36', '#5c4c42', fbm(x * 0.3, y * 0.3, 5)), '#7d8a4e', k * k * 0.8), f);
+    } else {
+      const n = fbm(x * 0.13, y * 0.13, 1);
+      col = shade(mix('#79b552', '#a2d46c', n), f);
+    }
+    poly(ctx, pts, col, col, 1.2);
+  });
+  // soft grass variation
+  const rng = mulberry32(99);
+  for (let i = 0; i < 700; i++) {
+    const wx = OUTER.x0 + rng() * (OUTER.x1 - OUTER.x0), wy = OUTER.y0 + rng() * (OUTER.y1 - OUTER.y0);
+    if (inAsh(wx, wy, 1.1)) continue;
+    ellipse(ctx, wx, wy, 30 + rng() * 50, 14 + rng() * 22, rng() < 0.5 ? 'rgba(255,255,200,0.06)' : 'rgba(30,80,20,0.06)');
+  }
+  // river foam along the banks outside the village
+  forOuterTiles((x, y) => {
+    if (x >= 0 && y >= 0 && x < N && y < N) return;
+    if (tileAny(x, y) !== T.WATER) return;
+    for (const [dx, dy, a, b] of [[0, -1, [0, 0], [1, 0]], [-1, 0, [0, 0], [0, 1]], [0, 1, [0, 1], [1, 1]], [1, 0, [1, 0], [1, 1]]]) {
+      if (tileAny(x + dx, y + dy) === T.WATER) continue;
+      line(ctx, P(x + a[0], y + a[1], WATER_Z + 1), P(x + b[0], y + b[1], WATER_Z + 1), 'rgba(255,255,255,0.55)', 2);
+    }
+  });
+  // the road to the volcano
+  const road = (w, col) => {
+    ctx.beginPath();
+    OUTER_ROAD.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.strokeStyle = col; ctx.lineWidth = w; ctx.stroke();
+  };
+  road(30, 'rgba(120,85,45,0.55)');
+  road(24, '#c9a26b');
+  road(14, 'rgba(225,195,140,0.55)');
+  // flowers, tufts and pebbles
+  const r2 = mulberry32(5150);
+  for (let i = 0; i < 2600; i++) {
+    const wx = OUTER.x0 + r2() * (OUTER.x1 - OUTER.x0), wy = OUTER.y0 + r2() * (OUTER.y1 - OUTER.y0);
+    const gx = (wx / 32 + wy / 16) / 2, gy = (wy / 16 - wx / 32) / 2;
+    if (gx > -0.5 && gy > -0.5 && gx < N + 0.5 && gy < N + 0.5) continue;
+    const t = tileAny(Math.floor(gx), Math.floor(gy));
+    const k = r2();
+    if (t === T_ASH) {
+      if (k < 0.3) ellipse(ctx, wx, wy, 4 + r2() * 5, 2.5 + r2() * 2, '#3a302c', 'rgba(20,10,5,0.5)', 0.6);
+      else if (k < 0.36) { ellipse(ctx, wx, wy, 6, 2.6, 'rgba(255,120,30,0.8)'); ellipse(ctx, wx, wy, 3, 1.2, 'rgba(255,220,90,0.9)'); }
+      continue;
+    }
+    if (t !== T.GRASS) continue;
+    if (k < 0.55) {
+      for (let j = -2; j <= 2; j++) line(ctx, [wx + j * 1.2, wy], [wx + j * 2.2, wy - 4 - Math.abs(2 - Math.abs(j)) * 1.5], j % 2 ? '#5d9a3c' : '#6fae48', 1);
+    } else if (k < 0.85) {
+      const fc = ['#ffffff', '#f6d743', '#ff8fb1', '#b07cf0', '#e84a5f'][Math.floor(r2() * 5)];
+      for (let j = 0; j < 3; j++) circle(ctx, wx + (r2() - 0.5) * 8, wy + (r2() - 0.5) * 4, 1.4, fc);
+    } else {
+      ellipse(ctx, wx, wy, 3, 2, '#a9a59c', 'rgba(60,60,60,0.5)', 0.5);
+    }
+  }
+  hc.clear();
+}
+export { ROAD_LINK };
