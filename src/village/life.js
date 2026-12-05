@@ -213,7 +213,10 @@ export function computeRates() {
   const eaters = G.s.people.reduce((a, p) => a + (stageOf(p, t) === 0 ? 0.3 : 0.6), 0);
   r.food -= eaters;
   // conquered lands pay tribute
-  for (const k of G.s.world.kingdoms) if (k.annexed) { r.gold += 25; r.food += 12; r.wood += 8; r.stone += 6; r.iron += 3; }
+  if (G.s.towns) for (const id in G.s.towns) if (G.s.towns[id].conquered) {
+    const L = ({ west: 1, north: 2, east: 3, thorn: 4, marsh: 5, dusk: 6, sand: 7, crown: 8 })[id] || 1;
+    r.gold += 20 + L * 8; r.food += 10 + L * 4; r.wood += 6 + L * 2; r.stone += 5 + L * 2; r.iron += 2 + L;
+  }
   G.rt.discount = Math.min(0.3, builders * 0.04);
   G.rt.armyBonus = smiths * 0.03 + soldiers * 0.03;
   G.rt.rates = r;

@@ -258,3 +258,33 @@ canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
   .pill { font-size: 14px; min-width: 70px; }
   .side-r, .side-l { gap: 6px; }
 }
+
+/* ---------- attack button, towns, raid ---------- */
+.rbtn.attack { background: linear-gradient(#ff7b6b, #b8321f); width: 76px; height: 76px; font-size: 34px; }
+.diff { display: inline-block; color: #fff; font: 800 11px/1 sans-serif; padding: 3px 7px; border-radius: 8px; text-shadow: 0 1px 0 rgba(0,0,0,.4); }
+.card.town { display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: default; padding-top: 26px; }
+.card.town .diff { position: absolute; top: 6px; left: 6px; }
+.card.town .tban { width: 64px; height: 64px; border-radius: 16px; display: grid; place-items: center; font-size: 38px; border: 3px solid var(--wood-d); box-shadow: inset 0 3px 0 rgba(255,255,255,.3); }
+.card.town .stars, .stars { font-size: 18px; letter-spacing: 1px; color: #e0a92a; }
+.stars.big { text-align: center; font-size: 40px; }
+.card.town .drag { font-size: 12px; font-weight: 800; color: #c0392b; }
+.card.town .won-tag { font-weight: 800; color: var(--blue); font-size: 13px; }
+.card.town.won { background: linear-gradient(#eaf2ff, #c9dcf7); }
+.card.town .go { margin-top: 4px; }
+.grid.towns { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); margin-top: 10px; }
+.raid-info { justify-content: space-around; font-size: 15px; gap: 14px; }
+.raid-info .rname { font-family: Georgia, serif; color: #ffe07a; }
+.tray { position: absolute; bottom: calc(10px + var(--safe-b)); left: 50%; transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; background: rgba(20,12,4,.72); border: 2px solid #c9a25a; border-radius: 16px; max-width: calc(100vw - 380px); overflow-x: auto; touch-action: pan-x; }
+.tcard { flex: none; width: 66px; height: 74px; border-radius: 12px; border: 3px solid var(--wood-d); background: linear-gradient(#fff6dc, #e3cc95); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 2px; cursor: pointer; position: relative; }
+.tcard .ti { font-size: 26px; line-height: 1; }
+.tcard .tl { font: 800 10px/1.1 sans-serif; color: var(--ink); margin-top: 2px; white-space: nowrap; overflow: hidden; max-width: 60px; text-overflow: ellipsis; }
+.tcard .tc { position: absolute; top: -6px; right: -6px; background: var(--blue); color: #fff; font: 800 11px/1 sans-serif; padding: 3px 5px; border-radius: 8px; border: 2px solid #fff; }
+.tcard.sel { outline: 4px solid #ffd84a; transform: translateY(-6px); }
+.tcard.off { filter: grayscale(1); opacity: .45; }
+.raid-ui .b-hint { bottom: calc(100px + var(--safe-b)); }
+.raid-ui .b-hint.flash { background: rgba(200,40,30,.85); }
+.raid-ui .b-king { top: calc(56px + var(--safe-t)); }
+.raid-ui .joy { bottom: calc(100px + var(--safe-b)); width: 130px; height: 130px; }
+.raid-ui .atk { bottom: calc(100px + var(--safe-b)); width: 104px; height: 104px; font-size: 44px; }
+.editbar { flex-direction: column; gap: 4px; }
+.editbar .etools { display: flex; gap: 8px; }

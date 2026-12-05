@@ -78,6 +78,7 @@ export class Input {
     this.pointers.delete(e.pointerId);
     if (!this.scene) return;
     if (this.pointers.size === 0) {
+      this.scene.onUp && this.scene.onUp(e.clientX, e.clientY);
       if (!this.dragging && !cancel && this.downAt && performance.now() - this.downAt.t < 700) {
         this.scene.onTap && this.scene.onTap(e.clientX, e.clientY);
       } else if (this.sceneDrag) {

@@ -18,6 +18,8 @@ import {
   totalArmy, unlockCommanders, garrison, compassFrom, dragonParty, dragonLoot,
 } from '../world/worldsim.js';
 import { rebuildOcc } from '../village/map.js';
+import { TOWNS, DIFF_COLOR, townState, availableLoot, recommendedCastle } from '../raid/towns.js';
+import { DRAGONS_PER_TOWN } from '../raid/raid.js';
 import { growthOf, isStump, canChop, chopWood } from '../village/trees.js';
 
 let game;
@@ -89,18 +91,20 @@ export function initUI(g) {
     <div class="side-r" id="sideR">
       <button class="rbtn" data-a="kingdom">👑<span>Kingdom</span></button>
       <button class="rbtn" data-a="people">👪<span>People</span></button>
-      <button class="rbtn" data-a="army">⚔️<span>Army</span></button>
-      <button class="rbtn blue" data-a="map" id="mapBtn">🗺️<span>World</span></button>
+      <button class="rbtn" data-a="army">🛡️<span>Army</span></button>
+      <button class="rbtn attack" data-a="attack" id="attackBtn">⚔️<span>Attack</span></button>
       <button class="rbtn big" data-a="build" id="buildBtn">🔨<span>Build</span></button>
     </div>
     <div class="side-l" id="sideL">
       <button class="rbtn" data-a="help">❓<span>Help</span></button>
       <button class="rbtn" data-a="log">📜<span>Chronicle</span></button>
       <button class="rbtn" data-a="sound" id="soundBtn">🔊<span>Sound</span></button>
+      <button class="rbtn blue" data-a="edit" id="editBtn">✏️<span>Edit</span></button>
       <button class="rbtn night" data-a="sleep" id="sleepBtn">🌙<span>Sleep</span></button>
     </div>
     <div class="req-banner hidden" id="reqBanner"></div>
     <div class="placebar hidden" id="placebar"></div>
+    <div class="placebar editbar hidden" id="editbar"></div>
     <div id="worldUI" class="hidden"></div>
     <div id="layer"></div>`;
   const rr = $('#resRow');
@@ -119,7 +123,8 @@ export function initUI(g) {
     if (a === 'people') openPeople();
     if (a === 'army') openArmy();
     if (a === 'kingdom') openKingdom();
-    if (a === 'map') game.switchScene(game.sceneName === 'world' ? 'village' : 'world');
+    if (a === 'attack') openAttack();
+    if (a === 'edit') game.village.startEdit();
     if (a === 'sleep') confirmSleep();
     if (a === 'log') openLog();
     if (a === 'help') openHelp();
@@ -141,6 +146,7 @@ export function initUI(g) {
     requestArrived: () => { refreshHUD(); audio.bell(); showToast('A villager seeks an audience with the King!', '📜'); },
     worldSelect: (id) => { selectedCmd = id; renderWorldUI(); },
     worldInfo,
+    editBar: updateEditBar,
     hud: (show) => { for (const id of ['#hud', '#sideR', '#sideL']) $(id).classList.toggle('hidden', !show); if (!show) $('#reqBanner').classList.add('hidden'); },
     plantTrees: (n) => game.plantTrees(n),
     autoBuild: (t) => game.autoBuild(t),
@@ -171,21 +177,10 @@ export function refreshHUD() {
   $('#timeN').textContent = `${dayT > 0.92 ? '🌙' : dayT > 0.78 ? '🌇' : '☀️'} ${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
   $('#dayBar').style.width = (dayT * 100) + '%';
   $('#soundBtn').innerHTML = G.s.settings.muted ? '🔇<span>Sound</span>' : '🔊<span>Sound</span>';
-  const inWorld = game.sceneName === 'world';
-  $('#mapBtn').innerHTML = inWorld ? '🏡<span>Village</span>' : '🗺️<span>World</span>';
-  $('#buildBtn').classList.toggle('hidden', inWorld);
-  $('#sleepBtn').classList.toggle('hidden', inWorld);
-  $('#sideL').style.display = inWorld ? 'none' : '';
-  const threats = G.s.world.enemies.filter((e) => !e.retreating).length;
-  $('#mapBtn').classList.toggle('pulse', threats > 0 && !inWorld);
-  let badge = $('#mapBtn .badge');
-  if (threats && !badge) { badge = el('span', 'badge'); $('#mapBtn').appendChild(badge); }
-  if (badge) { if (threats) badge.textContent = '⚔' + threats; else badge.remove(); }
   const rv = G.s.request && game.sceneName === 'village' && !game.village.night ? requestView() : null;
   const rb = $('#reqBanner');
   if (rv) { rb.classList.remove('hidden'); rb.innerHTML = `<img class="portrait sm" src="${personPortrait(rv.person, 54)}"><span>📜 ${esc(rv.person.first)} seeks an audience</span>`; }
   else rb.classList.add('hidden');
-  if (game.sceneName === 'world') renderWorldUI(true);
 }
 
 // ------------------------------------------------------------------ toasts
@@ -569,9 +564,6 @@ export function openArmy() {
         rec.appendChild(btn);
       }
     }
-    const mapB = el('button', 'btn blue small', '🗺️ Command on map');
-    mapB.onclick = () => { pan.ov.remove(); game.switchScene('world'); game.world.selected = c.id; selectedCmd = c.id; game.world.focus(c.x, c.y); renderWorldUI(); };
-    rec.appendChild(mapB);
     body.appendChild(card);
   }
   body.appendChild(el('p', 'muted', 'Commanders never die — only ordinary soldiers can fall in battle. Soldiers can only be recruited while their commander is at the castle.'));
@@ -630,12 +622,12 @@ export function openKingdom(tab = 'main') {
     body.innerHTML = `<div class="list" id="emp"></div>`;
     const emp = $('#emp', body);
     emp.appendChild(el('div', 'li', `<span style="font-size:30px">🏰</span><div><div class="nm">Kingdom of Glory (you)</div><div class="sub">${G.s.people.length} villagers • Castle level ${G.s.castleLevel}</div></div>`));
-    for (const r of RIVALS) {
-      const k = kingdom(r.id);
-      emp.appendChild(el('div', 'li', `<span style="font-size:30px">${k.annexed ? '👑' : '🏯'}</span><div><div class="nm" style="color:${k.annexed ? PLAYER_COLOR : r.color}">${esc(r.name)}</div><div class="sub">${k.annexed ? `Conquered! Its ${Math.round(k.pop)} people now serve you and send tribute every minute.` : `${esc(r.king)} • ${Math.round(k.pop)} people • army of about ${Math.round(troopsTotal(k.army))}${k.truceUntil > G.s.world.gameTime ? ' • 🕊️ truce' : ''}`}</div></div>`));
+    for (const t of TOWNS) {
+      const st = townState(t.id);
+      emp.appendChild(el('div', 'li', `<span style="font-size:30px">${st.conquered ? '👑' : '⚔️'}</span><div><div class="nm" style="color:${st.conquered ? PLAYER_COLOR : t.color}">${esc(t.name)} <span class="diff" style="background:${DIFF_COLOR[t.diff]}">${t.diff}</span></div><div class="sub">${st.conquered ? 'Conquered! Its people now serve you and send tribute every minute.' : `${esc(t.ruler)} • best: ${'⭐'.repeat(st.stars) + '☆'.repeat(3 - st.stars)}${st.spared ? ' • spared ' + st.spared + '×' : ''}`}</div></div>`));
     }
-    const left = G.s.world.kingdoms.filter((k) => !k.annexed).length;
-    body.appendChild(el('p', '', left ? `Conquer ${left} more kingdom${left > 1 ? 's' : ''} to become Emperor of all the lands!` : '👑 You are the EMPEROR of all the lands! Long may you reign!'));
+    const left = TOWNS.filter((t) => !townState(t.id).conquered).length;
+    body.appendChild(el('p', '', left ? `Conquer ${left} more town${left > 1 ? 's' : ''} to become Emperor of all the lands!` : '👑 You are the EMPEROR of all the lands! Long may you reign!'));
   } else {
     body.innerHTML = `<div class="section"><h3>💾 Saving</h3><p>Your kingdom saves itself automatically on this iPad. Time keeps passing even when the game is closed — children grow up in real time!</p></div>
       <div class="section"><h3>🔊 Sound</h3><div class="row"><button class="btn" id="snd">${G.s.settings.muted ? '🔇 Sound is OFF' : '🔊 Sound is ON'}</button></div></div>
@@ -676,19 +668,20 @@ export function openHelp() {
       <li>Keep people happy with homes, food, wells, jobs, low taxes and festivals (👑 Kingdom).</li>
       <li>Villagers sometimes ask for help (📜 banner on the left). Your choice matters!</li></ul>
     <h3>🌙 Day & night</h3><ul><li>A day lasts 20 minutes. Tap <b>🌙 Sleep</b> to end the day — watch the village go to sleep and a new morning dawn.</li></ul>
-    <h3>🗺️ World map & war</h3><ul>
-      <li>Tap <b>🗺️ World</b> to see your empire and the rival kingdoms. When enemies march, your <b>Lord Marshal</b> warns you.</li>
-      <li>Move an army: tap a <b>commander</b>, then tap where to go — or <b>drag a path</b> with your finger starting on the commander.</li>
-      <li>Recruit soldiers in <b>⚔️ Army</b> (commanders must be at the castle). Swordsmen, Archers, Knights and Catapults need their own buildings.</li>
-      <li>When armies meet you can <b>watch on the map</b> or <b>enter the battlefield</b>.</li></ul>
-    <h3>⚔️ Battles</h3><ul>
-      <li>Your army fights by itself. Use the <b>joystick</b> to move the King and <b>⚔️</b> to swing your sword. Tap the ground to walk there.</li>
-      <li>Tap <b>🎯 Command</b>, pick a company, then tap the battlefield to send them. <b>📯 Charge!</b> sends everyone back into the fight.</li>
-      <li>The King is very strong. If he falls you only lose 10% of your wealth — the kingdom carries on. Commanders never die.</li>
-      <li>Defeat a rival king at his castle, then choose: <b>Kill him</b> to take his whole kingdom, or <b>Spare him</b> to carry his treasure home.</li></ul>
+    <h3>✏️ Edit your village</h3><ul>
+      <li>Tap <b>✏️ Edit</b>. Use <b>✋ Move</b> to drag any building or tree to a new place, <b>🛤️ Road</b> to draw roads with your finger, and <b>🧽 Erase</b> to rub roads out. Use two fingers to move the map. Tap <b>✔ Done</b> when finished.</li>
+      <li>Outside Edit mode you can also <b>press and hold</b> a building for a moment, then drag it.</li></ul>
+    <h3>⚔️ Attacking enemy towns</h3><ul>
+      <li>Tap <b>⚔️ Attack</b> and pick one of <b>8 enemy towns</b>: easy, normal, hard and very hard. The hard ones have walls, many towers, catapults — and <b>Fire Dragons</b>!</li>
+      <li>Pick a soldier at the bottom, then <b>tap outside the white line</b> to send them in. <b>Hold</b> your finger to send many. You can also send the <b>King</b> and your <b>commanders</b>.</li>
+      <li>Steer the King with the <b>joystick</b> and swing with <b>⚔️</b>. Let go and he fights by himself. If the King falls, you lose 10% of your wealth.</li>
+      <li>Win ⭐ for destroying half the town, ⭐ for its keep, and ⭐ for destroying everything. Loot comes home with you.</li>
+      <li>Get <b>3 stars</b> to choose: <b>Conquer</b> the town (it pays you tribute forever) or <b>Spare</b> its ruler for a big treasure.</li>
+      <li>Only <b>archers, catapults, the King and commanders</b> can hurt dragons. Swordsmen and knights can't reach the sky.</li>
+      <li>Recruit soldiers in <b>🛡️ Army</b>. Commanders never die — only ordinary soldiers can fall.</li></ul>
     <h3>🌋 Mount Emberfang & the dragons</h3><ul>
       <li>On the right side of your land stands a lava volcano. Tap it to march there with the King and every commander at the castle.</li>
-      <li>Near the cave, <b>3 Fire Dragons</b> attack! Archers hit them in the sky; when a dragon lands, strike with the King. Kill them all to win a huge treasure.</li></ul>
+      <li>Near the cave, <b>3 Fire Dragons</b> attack! Archers hit them in the sky; when a dragon lands, strike with the King. They are very dangerous — bring lots of archers! Kill them all to win a huge treasure.</li></ul>
     <p>Your kingdom saves automatically. Long live the King! 👑</p>`;
 }
 
@@ -732,7 +725,7 @@ function openVolcano() {
       <div class="chip" style="font-size:14px">${army}</div>
       <div class="chip" style="font-size:14px">💰 Treasure: ${fmt(loot.gold)} 🪙 · ${fmt(loot.iron)} ⚙️ · ${fmt(loot.stone)} 🪨 · ${fmt(loot.wood)} 🪵 · ${fmt(loot.food)} 🍞</div>
     </div>
-    ${away ? `<p class="muted" style="text-align:center">${away} commander${away > 1 ? 's are' : ' is'} away on the world map and will not come.</p>` : ''}
+    ${away ? `<p class="muted" style="text-align:center">${away} commander${away > 1 ? 's are' : ' is'} busy elsewhere and will not come.</p>` : ''}
     <p class="muted" style="text-align:center">How to win: 🏹 archers shoot dragons in the sky. When a dragon lands to rest, run in with the King and swing ⚔️. Kill all 3 and the treasure is yours! If you lose, nobody loses gold — just try again.</p>
     <div class="actions"><button class="btn red big" id="go">⚔️ March to the volcano!</button><button class="btn" id="no">Not now</button></div>`, 'dialog', true);
   d.p.querySelector('#no').onclick = () => { audio.click(); d.close(); };
@@ -941,7 +934,7 @@ export function showTitle(hasSave, onStart) {
 
 export function welcomeDialog() {
   const marshal = G.s.commanders[0];
-  const d = dialog(`<div class="marshal"><img class="portrait" src="${commanderPortrait(marshal)}"><div class="speech">"Welcome home, my King! Five families live in your village and your treasury is full of gold. Build, keep your people happy — and beware the rival kings. I will warn you when they march!"</div></div>
+  const d = dialog(`<div class="marshal"><img class="portrait" src="${commanderPortrait(marshal)}"><div class="speech">"Welcome home, my King! Five families live in your village and your treasury is full of gold. Build, keep your people happy — and when our army is ready, tap ⚔️ Attack to raid the enemy towns!"</div></div>
     <div class="actions"><button class="btn gold big" id="ok">👑 Let us begin!</button><button class="btn" id="help">❓ How to play</button></div>`);
   d.p.querySelector('#ok').onclick = () => { audio.click(); d.close(); };
   d.p.querySelector('#help').onclick = () => { audio.click(); d.close(); openHelp(); };
@@ -958,3 +951,86 @@ export function newDayDialog(info) {
 }
 
 export { kingPortrait, commanderPortrait, personPortrait };
+
+// ------------------------------------------------------------------ attack enemy towns
+export function openAttack() {
+  const pan = openPanel('⚔️ Attack an Enemy Town', 'wide');
+  const tot = totalArmy();
+  const n = UNIT_ORDER.reduce((a, u) => a + tot[u], 0);
+  pan.body.appendChild(el('div', 'row', `<b>Your army:</b> ${UNIT_ORDER.map((u) => `${UNITS[u].icon} ${tot[u]}`).join(' &nbsp; ')} &nbsp;+ 👑 King &nbsp;+ 🎖️ ${G.s.commanders.filter((c) => c.unlocked).length} commanders<span class="spacer"></span><button class="btn small blue" id="toArmy">🛡️ Recruit more</button>`));
+  $('#toArmy', pan.body).onclick = () => { audio.click(); openArmy(); };
+  const grid = el('div', 'grid towns');
+  for (const t of TOWNS) {
+    const st = townState(t.id);
+    const loot = availableLoot(t);
+    const dr = DRAGONS_PER_TOWN[t.id] || 0;
+    const card = el('div', 'card town' + (st.conquered ? ' won' : ''), `
+      <span class="diff" style="background:${DIFF_COLOR[t.diff]}">${t.diff}</span>
+      <div class="tban" style="background:linear-gradient(${t.color}, ${shadeHex(t.color)})">🏰</div>
+      <h4>${esc(t.name)}</h4>
+      <div class="muted" style="font-size:12px">${esc(t.ruler)}</div>
+      <div class="stars">${'⭐'.repeat(st.stars)}${'☆'.repeat(3 - st.stars)}</div>
+      <div class="muted" style="font-size:11px">${esc(t.desc)}</div>
+      ${dr ? `<div class="drag">🐉 ${dr} Fire Dragon${dr > 1 ? 's' : ''}!</div>` : ''}
+      ${st.conquered ? '<div class="won-tag">👑 Yours — pays tribute</div>' : `<div class="cost">💰 ${fmt(loot.gold)}🪙 ${fmt(loot.food)}🍞 ${fmt(loot.wood)}🪵</div>
+      <div class="muted" style="font-size:11px">Best with castle level ${recommendedCastle(t)}+</div>
+      <button class="btn red small go">⚔️ Attack!</button>`}`);
+    const go = card.querySelector('.go');
+    if (go) go.onclick = (e) => {
+      e.stopPropagation(); audio.click();
+      if (!n) { showToast('You have no soldiers! Recruit some in 🛡️ Army first (the King can still fight alone).', '⚠️'); }
+      pan.ov.remove();
+      game.startRaid(t.id);
+    };
+    grid.appendChild(card);
+  }
+  pan.body.appendChild(grid);
+  pan.body.appendChild(el('p', 'muted', 'Easy and normal towns are good for practice. Hard towns have strong walls, many towers and Fire Dragons — most armies will be burnt to ashes! Loot refills about 40 minutes after a raid.'));
+}
+function shadeHex(h) { const n = parseInt(h.slice(1), 16); return `rgb(${((n >> 16) & 255) * 0.6 | 0},${((n >> 8) & 255) * 0.6 | 0},${(n & 255) * 0.6 | 0})`; }
+
+export function raidResult(def, out, lines, fate) {
+  const title = out.kingFell ? '👑 The King has fallen' : out.stars ? '🏆 Victory!' : '🛡️ Defeat';
+  const d = dialog(`<h2 class="big-title">${title}</h2><div class="stars big">${'⭐'.repeat(out.stars)}${'☆'.repeat(3 - out.stars)}</div>${lines.map((l) => `<p style="text-align:center;font-size:16px">${esc(l)}</p>`).join('')}<div class="actions"><button class="btn gold big" id="ok">${fate ? 'Decide the fate of ' + esc(def.short) + '...' : 'Continue'}</button></div>`);
+  d.p.querySelector('#ok').onclick = () => {
+    audio.click(); d.close();
+    if (!fate) return;
+    const look2 = { skin: '#e8bf9a', hair: '#3a2a1a', beard: !/Queen|Lady/.test(def.ruler), female: /Queen|Lady/.test(def.ruler), crown: true, stage: 2, tunic: def.color, cape: def.color, bg1: '#eee', bg2: '#999' };
+    const f = dialog(`<div class="marshal"><img class="portrait" src="${portrait('rt' + def.id, look2)}"><div class="speech">"Mercy, mighty King! ${esc(def.name)} is beaten. What is your will?"</div></div>
+      <div class="actions" style="flex-direction:column"><button class="btn red big" id="kill">🗡️ Conquer — take ${esc(def.name)}, its land and its people</button>
+      <button class="btn gold big" id="spare">🤝 Spare ${esc(def.short)} — carry a great treasure home</button></div>`);
+    const lootLine = (l) => `🪙${l.gold} 🍞${l.food} 🪵${l.wood} 🪨${l.stone} ⚙️${l.iron}`;
+    f.p.querySelector('#kill').onclick = () => {
+      f.close(); audio.fanfare();
+      const r = game.conquerTown(def.id);
+      const extra = r.left ? '' : '<p style="text-align:center;font-size:20px">👑 <b>You are now EMPEROR of all the lands!</b> 👑</p>';
+      const g = dialog(`<h2 class="big-title">👑 ${esc(def.name)} is yours!</h2><p style="text-align:center">Its people now serve you and send tribute every minute.</p><p style="text-align:center">Treasure: ${lootLine(r.loot)}</p>${r.fams ? `<p style="text-align:center">🧳 ${r.fams} famil${r.fams > 1 ? 'ies' : 'y'} moved to your village!</p>` : ''}${extra}<div class="actions"><button class="btn gold big" id="ok2">Glory!</button></div>`);
+      g.p.querySelector('#ok2').onclick = () => { audio.click(); g.close(); refreshHUD(); };
+    };
+    f.p.querySelector('#spare').onclick = () => {
+      f.close(); audio.coin();
+      const r = game.spareTown(def.id);
+      const g = dialog(`<h2 class="big-title">🤝 Mercy shown</h2><p style="text-align:center">${esc(def.short)} keeps the throne, but you carry home a great treasure. You may raid ${esc(def.name)} again later.</p><p style="text-align:center">Treasure: ${lootLine(r.loot)}</p><div class="actions"><button class="btn gold big" id="ok2">Splendid</button></div>`);
+      g.p.querySelector('#ok2').onclick = () => { audio.click(); g.close(); refreshHUD(); };
+    };
+  };
+}
+
+// ------------------------------------------------------------------ edit village bar
+export function updateEditBar(edit) {
+  const bar = $('#editbar');
+  if (!edit) { bar.classList.add('hidden'); $('#sideR').classList.remove('hidden'); $('#sideL').classList.remove('hidden'); return; }
+  $('#sideR').classList.add('hidden'); $('#sideL').classList.add('hidden');
+  bar.classList.remove('hidden');
+  const tip = { move: 'Drag any building or tree to move it.', road: 'Slide your finger to draw a road (1 🪨 stone per square).', erase: 'Slide your finger over roads to rub them out.' }[edit.tool];
+  bar.innerHTML = `<div class="etools">
+    <button class="btn ${edit.tool === 'move' ? 'gold' : ''}" data-t="move">✋ Move</button>
+    <button class="btn ${edit.tool === 'road' ? 'gold' : ''}" data-t="road">🛤️ Road</button>
+    <button class="btn ${edit.tool === 'erase' ? 'gold' : ''}" data-t="erase">🧽 Erase</button>
+    <button class="btn blue" data-t="done">✔ Done</button></div>
+    <div class="muted">${tip} Two fingers move the map.</div>`;
+  for (const b of bar.querySelectorAll('[data-t]')) b.onclick = () => {
+    audio.click();
+    if (b.dataset.t === 'done') game.village.endEdit(); else game.village.setTool(b.dataset.t);
+  };
+}

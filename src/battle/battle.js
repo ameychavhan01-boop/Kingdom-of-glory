@@ -20,7 +20,7 @@ const STATS = {
   catapult: { hp: 260, dmg: 42, range: 560, cd: 4.2, speed: 26, splash: 55 },
   commander:{ hp: 1300, dmg: 34, range: 24, cd: 0.8, speed: 80 },
   tower:    { hp: 99999, dmg: 12, range: 360, cd: 1.4, speed: 0 },
-  dragon:   { hp: 4000, dmg: 8, range: 240, cd: 0, speed: 165 },
+  dragon:   { hp: 11000, dmg: 30, range: 240, cd: 0, speed: 175 },
 };
 
 export class BattleScene {
@@ -280,6 +280,8 @@ export class BattleScene {
     let best = null, bd = 1e9;
     for (const o of this.units) {
       if (!o.alive || o.side === u.side || o.wounded || o.type === 'tower') continue;
+      // swordsmen and knights can't reach dragons at all
+      if (o.flying && (u.type === 'sword' || u.type === 'knight' || u.type === 'bandit')) continue;
       const d = (o.x - u.x) ** 2 + (o.y - u.y) ** 2;
       if (d < bd) { bd = d; best = o; }
     }
@@ -428,7 +430,7 @@ export class BattleScene {
       const d = dist(u.x, u.y, tg.x, tg.y);
       this.proj.push({ kind: 'stone', x: u.x, y: u.y - 18, tx: tg.x + rand(-20, 20), ty: tg.y + rand(-10, 10), t: 0, dur: 0.9 + d / 900, dmg: u.dmg, side: u.side, splash: u.splash });
     } else {
-      if (tg.flying && tg.z > 50) return;   // swords can't reach a dragon in the sky
+      if (tg.flying && (tg.z > 50 || u.type === 'sword' || u.type === 'knight')) return;   // only archers, catapults, the King & commanders hurt dragons
       this.damage(tg, u.dmg * rand(0.85, 1.15), u);
       if (this.sfxBudget > 1 && Math.random() < 0.35) { this.sfxBudget--; Math.random() < 0.5 ? audio.sword() : audio.hit(); }
       if (Math.random() < 0.3) this.fx.push({ k: 'spark', x: (u.x + tg.x) / 2, y: (u.y + tg.y) / 2 - 14, t: 0, life: 0.25 });
@@ -611,7 +613,7 @@ export class BattleScene {
       if (u.st <= 0 || u.x < FW - 260) { u.state = 'fly'; u.st = 6; u.tg = null; }
       return;
     }
-    if (!u.tg || (!u.tg.alive && !u.tg.isKing) || u.tg.wounded) u.tg = Math.random() < 0.3 && this.king.hp > 0 ? this.king : alive[Math.floor(Math.random() * alive.length)] || this.king;
+    if (!u.tg || (!u.tg.alive && !u.tg.isKing) || u.tg.wounded) u.tg = Math.random() < 0.5 && this.king.hp > 0 ? this.king : alive[Math.floor(Math.random() * alive.length)] || this.king;
     const tg = u.tg;
     if (u.state === 'fly') {
       zTo(130, 90);
@@ -635,18 +637,18 @@ export class BattleScene {
         for (const o of this.units) {
           if (o.side !== 0 || o.type === 'tower' || (!o.alive && !o.isKing) || o.wounded) continue;
           const dx = o.x - u.x, dy = o.y - u.y, dd = Math.hypot(dx, dy);
-          if (dd > 270 || dd < 10) continue;
+          if (dd > 300 || dd < 10) continue;
           let da = Math.abs(Math.atan2(dy, dx) - u.aim); if (da > Math.PI) da = 2 * Math.PI - da;
-          if (da < 0.45) this.damage(o, o.isKing ? 20 : u.dmg);
+          if (da < 0.5) this.damage(o, o.isKing ? 120 : u.dmg);
         }
       }
       if (u.st <= 0) {
-        u.state = 'rest'; u.st = 3.2;
+        u.state = 'rest'; u.st = 1.4;
         if (!this.restHint) { this.restHint = true; this.floatText(u.x, u.y - 90, 'The dragon lands — strike now!', '#ffd84a'); }
       }
     } else if (u.state === 'rest') {
       zTo(0, 140);
-      if (u.st <= 0) { u.state = 'fly'; u.st = 6; u.tg = null; }
+      if (u.st <= 0) { u.state = 'fly'; u.st = 3.5; u.tg = null; }
     }
     u.x = clamp(u.x, 60, FW - 60); u.y = clamp(u.y, 150, FH - 60);
   }

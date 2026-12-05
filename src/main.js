@@ -5,16 +5,19 @@ import { Input } from './core/input.js';
 import { audio } from './core/audio.js';
 import { newGame, loadGame, saveGame, hasSave, deleteSave, catchUpDays, restoreFromBackup } from './core/save.js';
 import { VillageScene } from './village/village.js';
-import { WorldScene } from './world/worldmap.js';
+import { RaidScene } from './raid/raid.js';
+import { TOWNS, ensureTowns, townState, lootFill, lootPool } from './raid/towns.js';
 import { BattleScene } from './battle/battle.js';
 import { computeRates, economyTick, happinessTick, lifeTick, festivalActive, fixWorkplaces } from './village/life.js';
 import { syncActors } from './village/villagers.js';
 import { maybeNewRequest } from './village/requests.js';
-import { worldTick, autoResolve, applyBattle } from './world/worldsim.js';
+import { applyBattle, unlockCommanders } from './world/worldsim.js';
+import { HOME_POS, UNIT_ORDER, RES } from './core/config.js';
+import { addImmigrantFamilies } from './village/life.js';
 import { rebuildOcc, N, T, tileAt, occ, treeAt, canPlace } from './village/map.js';
 import { treeTick, chopTree, canChop } from './village/trees.js';
 import { dragonParty } from './world/worldsim.js';
-import { initUI, refreshHUD, showTitle, welcomeDialog, awayDialog, battleResult, renderWorldUI, newDayDialog, closePanels } from './ui/ui.js';
+import { initUI, refreshHUD, showTitle, welcomeDialog, awayDialog, battleResult, newDayDialog, closePanels, raidResult } from './ui/ui.js';
 import { fmt, rand, pick } from './core/util.js';
 
 class Game {
@@ -42,7 +45,7 @@ class Game {
     this.W = window.innerWidth; this.H = window.innerHeight;
     this.canvas.width = Math.round(this.W * this.dpr);
     this.canvas.height = Math.round(this.H * this.dpr);
-    if (this.world) this.world.fitMin();
+    if (this.raid) this.raid.fitZoom();
   }
 
   async boot() {
@@ -61,9 +64,14 @@ class Game {
     G.rt.battlePending = null;
     this.village = new VillageScene(this);
     this.village.init();
-    this.world = new WorldScene(this);
-    this.world.init();
+    // the world map is gone: every commander waits at the castle, ready to raid
+    ensureTowns();
+    for (const c of G.s.commanders) { c.x = HOME_POS.x; c.y = HOME_POS.y; c.path = []; c.waitAt = null; }
+    if (G.s.world) { G.s.world.enemies = []; G.s.world.camps = []; }
+    if (G.s.world && G.s.world.kingdoms) for (const k of G.s.world.kingdoms) if (k.annexed && G.s.towns[k.id]) { G.s.towns[k.id].conquered = true; G.s.towns[k.id].stars = 3; }
+    unlockCommanders();
     this.battle = null;
+    this.raid = null;
     this.scene = this.village;
     this.sceneName = 'village';
     this.input.scene = null; // no input until the game starts
@@ -122,7 +130,6 @@ class Game {
     this.last = ts;
     try {
       if (this.playing) {
-        if (this.sceneName !== 'battle') worldTick(dt);
         this.acc += dt;
         if (this.acc >= 1) { this.tickSecond(this.acc); this.acc = 0; }
       } else if (this.scene === this.village) {
@@ -162,13 +169,11 @@ class Game {
     if (name === this.sceneName) return;
     closePanels();
     if (this.village.placing) this.village.cancelPlace();
-    this.sceneName = name;
-    this.scene = name === 'world' ? this.world : this.village;
+    this.sceneName = 'village';
+    this.scene = this.village;
     this.input.reset();
     this.input.scene = this.scene;
-    audio.setMode(name === 'world' ? 'map' : 'village');
-    if (name === 'world') this.world.fitMin();
-    renderWorldUI();
+    audio.setMode('village');
     refreshHUD();
   }
 
@@ -207,36 +212,16 @@ class Game {
       this.battle = null;
       this.sceneName = 'battle';
       G.hooks.hud(true);
-      if (ev.kind === 'dragon') {
-        this.switchScene('village');
-        this.village.focusVolcano();
-      } else {
-        this.switchScene('world');
-        this.world.focus(ev.x, ev.y);
-      }
+      this.switchScene('village');
+      if (ev.kind === 'dragon') this.village.focusVolcano();
       this.finishBattle(ev, outcome);
     }, 1400);
-  }
-  watchBattle(ev) {
-    this.switchScene('world');
-    this.world.focus(ev.x, ev.y);
-    this.world.clash = { x: ev.x, y: ev.y, t: 0 };
-    audio.sword();
-    let n = 0;
-    const iv = setInterval(() => { if (++n < 6) (n % 2 ? audio.sword() : audio.hit()); else clearInterval(iv); }, 500);
-    setTimeout(() => {
-      this.world.clash = null;
-      const out = autoResolve(ev);
-      if (out.win) audio.fanfare(); else audio.defeat();
-      this.finishBattle(ev, out);
-    }, 3600);
   }
   finishBattle(ev, out) {
     const res = applyBattle(ev, out);
     battleResult(res, ev);
     computeRates();
     refreshHUD();
-    renderWorldUI();
     saveGame();
   }
 
@@ -301,7 +286,90 @@ class Game {
     welcomeDialog();
     saveGame();
     refreshHUD();
-    renderWorldUI();
+  }
+
+  // ------------------------------------------------------------ raids on enemy towns
+  startRaid(townId) {
+    closePanels();
+    if (this.village.placing) this.village.cancelPlace();
+    if (this.village.edit) this.village.endEdit();
+    this.raid = new RaidScene(this, townId);
+    this.raid.mountControls(document.getElementById('layer'));
+    G.hooks.hud(false);
+    this.sceneName = 'battle';
+    this.scene = this.raid;
+    this.input.reset();
+    this.input.scene = this.raid;
+    audio.setMode('battle');
+  }
+  endRaid(out) {
+    if (this.raid) this.raid.unmount();
+    this.raid = null;
+    this.sceneName = 'raid';
+    G.hooks.hud(true);
+    this.switchScene('village');
+    const def = TOWNS.find((t) => t.id === out.townId);
+    const st = townState(def.id);
+    const lines = [];
+    // fallen soldiers leave their commanders' companies
+    let lost = 0;
+    for (const u of UNIT_ORDER) {
+      let n = out.dead[u] || 0;
+      lost += n;
+      const holders = G.s.commanders.filter((c) => c.unlocked && c.troops[u] > 0);
+      const total = holders.reduce((a, c) => a + c.troops[u], 0);
+      for (const c of holders) { if (n <= 0) break; const take = Math.min(c.troops[u], Math.ceil((out.dead[u] || 0) * c.troops[u] / Math.max(1, total))); c.troops[u] -= Math.min(take, n); n -= Math.min(take, n); }
+    }
+    for (const k in out.loot) G.s.res[k] += out.loot[k];
+    const lootTxt = RES.filter((k) => out.loot[k]).map((k) => `${out.loot[k]} ${k}`).join(', ');
+    if (out.deployedAny) {
+      lines.push(`You destroyed ${out.pct}% of ${def.name}.`);
+      lines.push(lootTxt ? `Loot carried home: ${lootTxt}.` : 'No loot this time.');
+      lines.push(lost ? `${lost} brave soldiers fell. (Commanders never die.)` : 'Not a single soldier was lost!');
+    } else lines.push('You called off the attack before sending anyone in.');
+    if (out.kingFell) {
+      const loss = {};
+      for (const k of RES) { loss[k] = Math.floor(G.s.res[k] * 0.1); G.s.res[k] -= loss[k]; }
+      lines.push(`The King was carried from the field! We lost 10% of our wealth (${loss.gold} gold, ${loss.food} food...).`);
+    }
+    if (out.deployedAny) {
+      const fill = lootFill(def.id);
+      st.lootFill = Math.max(0, fill * (1 - out.pct / 100));
+      st.lastRaid = Date.now();
+      if (out.stars > st.stars) st.stars = out.stars;
+      if (out.stars > 0) { st.wins++; G.s.stats.battlesWon = (G.s.stats.battlesWon || 0) + 1; } else G.s.stats.battlesLost = (G.s.stats.battlesLost || 0) + 1;
+      log(`Raided ${def.name}: ${'⭐'.repeat(out.stars) || 'no stars'}, ${out.pct}% destroyed.`, '⚔️');
+    }
+    const fate = out.stars === 3 && !st.conquered;
+    raidResult(def, out, lines, fate);
+    computeRates();
+    refreshHUD();
+    saveGame();
+  }
+  conquerTown(id) {
+    const def = TOWNS.find((t) => t.id === id);
+    const st = townState(id);
+    st.conquered = true;
+    const pool = lootPool(def);
+    const loot = {};
+    for (const k in pool) { loot[k] = Math.round(pool[k] * 0.8); G.s.res[k] += loot[k]; }
+    const fams = addImmigrantFamilies(2, `came from conquered ${def.name} to live under your rule.`);
+    log(`${def.ruler} has fallen. ${def.name} and all its people now belong to your kingdom!`, '👑');
+    for (const p of G.s.people) p.mood += 8;
+    saveGame();
+    return { loot, fams, left: TOWNS.filter((t) => !townState(t.id).conquered).length };
+  }
+  spareTown(id) {
+    const def = TOWNS.find((t) => t.id === id);
+    const st = townState(id);
+    st.spared++;
+    const pool = lootPool(def);
+    const loot = {};
+    for (const k in pool) { loot[k] = Math.round(pool[k] * 0.6); G.s.res[k] += loot[k]; }
+    log(`You spared ${def.ruler} and carried home his treasure.`, '💰');
+    for (const p of G.s.people) p.mood += 5;
+    saveGame();
+    return { loot };
   }
 }
 
@@ -317,7 +385,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController || reloading) return;
     const go = () => {
-      if (game.sceneName === 'battle' || (game.village && game.village.march)) return setTimeout(go, 2000);
+      if (game.sceneName === 'battle' || game.raid || (game.village && game.village.march)) return setTimeout(go, 2000);
       reloading = true;
       if (game.playing) saveGame();
       location.reload();

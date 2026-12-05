@@ -111,6 +111,7 @@ export class VillageScene {
   onPinch(f, cx, cy) { if (!this.night) this.cam.zoomAt(f, cx, cy, this.game.W, this.game.H); }
   onTap(sx, sy) {
     if (this.night) return;
+    if (this.edit) { this.editTap(sx, sy); return; }
     if (this.march) { if (this.march.phase === 'walk') this.march.fast = true; return; }
     if (this.placing) {
       const [gx, gy] = this.screenToGrid(sx, sy);
@@ -177,6 +178,177 @@ export class VillageScene {
     }
     if (tree) return { kind: 't', tree };
     return null;
+  }
+
+  // ------------------------------------------------------------ edit village: move anything, draw & erase roads
+  startEdit() {
+    if (this.night || this.march) return;
+    this.cancelPlace();
+    G.hooks.closePanels && G.hooks.closePanels();
+    this.edit = { tool: 'move' };
+    this.selected = null;
+    G.hooks.editBar && G.hooks.editBar(this.edit);
+  }
+  setTool(t) { if (this.edit) { this.edit.tool = t; G.hooks.editBar && G.hooks.editBar(this.edit); } }
+  endEdit() {
+    if (this.paint) this.commitPaint();
+    this.edit = null; this.drag = null;
+    G.hooks.editBar && G.hooks.editBar(null);
+  }
+  pickMovable(sx, sy) {
+    const hit = this.hitTest(sx, sy);
+    if (hit && hit.kind === 'b') return { b: G.rt.bById.get(hit.id) };
+    if (hit && hit.kind === 't') return { t: hit.tree };
+    return null;
+  }
+  onDown(sx, sy) {
+    this.down = { sx, sy, at: performance.now(), hit: this.night || this.march || this.placing ? null : this.pickMovable(sx, sy) };
+  }
+  onUp() { this.down = null; this.pressB = null; }
+  onDragStart(sx, sy) {
+    if (this.night || this.march || this.placing) return false;
+    const d = this.down;
+    if (this.edit && (this.edit.tool === 'road' || this.edit.tool === 'erase')) {
+      this.paint = { mode: this.edit.tool, tiles: new Map(), last: this.screenToGrid(sx, sy) };
+      this.paintAt(...this.paint.last);
+      return true;
+    }
+    const held = d && performance.now() - d.at > 420;
+    if (d && d.hit && ((this.edit && this.edit.tool === 'move') || (held && d.hit.b))) {
+      this.beginDrag(d.hit, sx, sy);
+      return true;
+    }
+    return false;
+  }
+  onDrag(sx, sy) {
+    if (this.paint) {
+      const [gx, gy] = this.screenToGrid(sx, sy);
+      const [lx, ly] = this.paint.last;
+      const n = Math.ceil(Math.hypot(gx - lx, gy - ly) * 3) || 1;
+      for (let i = 1; i <= n; i++) this.paintAt(lx + (gx - lx) * i / n, ly + (gy - ly) * i / n);
+      this.paint.last = [gx, gy];
+      return;
+    }
+    if (this.drag) this.moveDrag(sx, sy);
+  }
+  onDragEnd() {
+    if (this.paint) { this.commitPaint(); return; }
+    if (this.drag) this.dropDrag();
+  }
+  onDragCancel() { this.paint = null; this.drag = null; }
+  editTap(sx, sy) {
+    if (this.edit.tool === 'move') { const h = this.pickMovable(sx, sy); if (h) toast('Drag it with your finger to move it.', '✋'); return; }
+    const [gx, gy] = this.screenToGrid(sx, sy);
+    this.paint = { mode: this.edit.tool, tiles: new Map(), last: [gx, gy] };
+    this.paintAt(gx, gy);
+    this.commitPaint();
+  }
+  paintAt(gx, gy) {
+    const x = Math.floor(gx), y = Math.floor(gy);
+    if (x < 0 || y < 0 || x >= N || y >= N) return;
+    const t = tileAt(x, y);
+    if (this.paint.mode === 'road') {
+      if (t !== T.GRASS && t !== T.SAND) return;
+      const o = occ[y * N + x];
+      if (o) { const b = G.rt.bById.get(o); if (b && !BUILDINGS[b.type].walk) return; if (b) return; }
+    } else if (t !== T.PATH) return;
+    this.paint.tiles.set(y * N + x, [x, y]);
+  }
+  commitPaint() {
+    const p = this.paint;
+    this.paint = null;
+    if (!p || !p.tiles.size) return;
+    let n = 0, cut = 0;
+    if (p.mode === 'road') {
+      for (const [x, y] of p.tiles.values()) {
+        if (G.s.res.stone < 1) { toast('Out of stone for roads!', '🪨'); break; }
+        G.s.res.stone -= 1;
+        setTile(x, y, T.PATH); n++;
+        const before = G.s.trees.length;
+        G.s.trees = G.s.trees.filter((t) => !(t.x === x && t.y === y));
+        cut += before - G.s.trees.length;
+      }
+      if (cut) gain({ wood: cut * 10 });
+    } else {
+      for (const [x, y] of p.tiles.values()) {
+        const ny = riverCenter(x + 0.5);
+        setTile(x, y, Math.abs(y + 0.5 - ny) < 2.3 ? T.SAND : T.GRASS); n++;
+      }
+    }
+    if (!n) return;
+    saveTiles();
+    rebuildOcc();
+    this.terrainDirty = true;
+    audio.build();
+  }
+  beginDrag(hit, sx, sy) {
+    const [gx, gy] = this.screenToGrid(sx, sy);
+    if (hit.b) {
+      const [w, h] = BUILDINGS[hit.b.type].size;
+      this.drag = { b: hit.b, ox: gx - hit.b.x, oy: gy - hit.b.y, x: hit.b.x, y: hit.b.y, w, h };
+    } else this.drag = { t: hit.t, ox: 0.5, oy: 0.5, x: hit.t.x, y: hit.t.y, w: 1, h: 1 };
+    this.pressB = null;
+    this.selected = null;
+    G.hooks.closePanels && G.hooks.closePanels();
+    audio.click();
+  }
+  moveDrag(sx, sy) {
+    const [gx, gy] = this.screenToGrid(sx, sy);
+    const d = this.drag;
+    d.x = Math.round(gx - d.ox); d.y = Math.round(gy - d.oy);
+    d.reason = this.dragReason();
+    // nudge the map when the finger reaches the screen edge
+    const { W, H } = this.game, m = 60;
+    if (sx < m) this.cam.pan(6, 0); if (sx > W - m) this.cam.pan(-6, 0);
+    if (sy < m) this.cam.pan(0, 6); if (sy > H - m) this.cam.pan(0, -6);
+  }
+  dragReason() {
+    const d = this.drag;
+    if (d.b) return canPlace(d.b.type, d.x, d.y, d.b.id);
+    const t = tileAt(d.x, d.y);
+    if (t !== T.GRASS && t !== T.SAND) return 'Trees need grass';
+    if (occ[d.y * N + d.x]) return 'Something is already here';
+    const ti = treeAt[d.y * N + d.x];
+    if (ti && G.s.trees[ti - 1] !== d.t) return 'Another tree is here';
+    return '';
+  }
+  dropDrag() {
+    const d = this.drag;
+    this.drag = null;
+    const reason = this.dragReason.call({ drag: d });
+    if (reason) { toast(reason + ' — put it back.', '⚠️'); audio.error(); return; }
+    if (d.b) {
+      if (d.b.x === d.x && d.b.y === d.y) return;
+      d.b.x = d.x; d.b.y = d.y;
+      if (d.b.type === 'fishery' || d.b.type === 'watermill') d.b.dir = waterDir(d.b);
+      this.clearTreesUnder(d.b);
+      rebuildOcc(); fixWorkplaces(); this.makeAnimals();
+      this.puff(d.x + d.w / 2, d.y + d.h / 2, 8);
+    } else {
+      d.t.x = d.x; d.t.y = d.y; d.t.ox = 0; d.t.oy = 0;
+      rebuildOcc();
+    }
+    audio.build();
+  }
+  drawEditOverlay(ctx) {
+    if (this.paint) {
+      for (const [x, y] of this.paint.tiles.values()) {
+        const [px, py] = iso(x + 0.5, y + 0.5);
+        const h = heightAt(x + 0.5, y + 0.5);
+        if (this.paint.mode === 'road') ellipse(ctx, px, py - h, 22, 11, 'rgba(201,162,107,0.9)', 'rgba(120,85,45,0.8)', 1.5);
+        else { ellipse(ctx, px, py - h, 20, 10, 'rgba(230,60,50,0.35)', '#d23c32', 1.5); }
+      }
+    }
+    const d = this.drag;
+    if (d) {
+      const hb = heightAt(d.x + d.w / 2, d.y + d.h / 2);
+      const ok = !d.reason;
+      this.drawFootprint(ctx, d.x, d.y, d.w, d.h, hb, ok ? 'rgba(80,220,90,0.4)' : 'rgba(230,60,50,0.4)', ok ? '#3fbf4f' : '#d23c32');
+      ctx.save(); ctx.globalAlpha = 0.85;
+      if (d.b) { const [x, y] = iso(d.x, d.y); drawSprite(ctx, buildingSprite({ ...d.b, x: d.x, y: d.y }, false), x, y - hb - 6); }
+      else { const [x, y] = iso(d.x + 0.5, d.y + 0.5); drawSprite(ctx, treeSprite(d.t.k, 0), x, y - hb - 6, treeScale(d.t)); }
+      ctx.restore();
+    }
   }
 
   // ------------------------------------------------------------ placement
@@ -296,6 +468,9 @@ export class VillageScene {
   // ------------------------------------------------------------ update
   update(dt) {
     this.t += dt;
+    if (this.down && !this.drag && this.down.hit && this.down.hit.b && !this.edit && performance.now() - this.down.at > 420) {
+      if (this.pressB !== this.down.hit.b) { this.pressB = this.down.hit.b; audio.click(); }
+    }
     const dayT = this.dayT();
     G.rt.festival = festivalActive();
     this.fitZoom();
@@ -475,6 +650,7 @@ export class VillageScene {
     // ground layer buildings
     for (const b of G.s.buildings) {
       if (!GROUND_LAYER.has(b.type)) continue;
+      if (this.drag && this.drag.b === b) continue;
       const [x, y] = iso(b.x, b.y);
       if (!inView(x, y, 300)) continue;
       drawSprite(ctx, buildingSprite(b, false), x, y - this.baseH(b));
@@ -518,12 +694,15 @@ export class VillageScene {
     for (const o of objs) {
       if (o.k === 0) {
         const b = o.b;
+        if (this.drag && this.drag.b === b) continue;
         const hb = this.baseH(b);
+        if (this.pressB === b) this.drawFootprint(ctx, b.x, b.y, ...BUILDINGS[b.type].size, hb, `rgba(120,200,255,${0.3 + 0.2 * Math.sin(this.t * 12)})`, '#5ab0ff');
         if (sel && sel.kind === 'b' && sel.id === b.id) this.drawFootprint(ctx, b.x, b.y, ...BUILDINGS[b.type].size, hb, 'rgba(255,230,120,0.45)', '#ffd84a');
         drawSprite(ctx, buildingSprite(b, lit && dark < 0.9 && !(n && this.lightOff(b))), o.x, o.y - hb);
         this.drawBuildingAnim(ctx, b, hb);
       } else if (o.k === 1) {
         const t = o.t;
+        if (this.drag && this.drag.t === t) continue;
         if (isStump(t)) drawSprite(ctx, stumpSprite(), o.x, o.y, 1);
         else {
           if (growthOf(t) < 1) ellipse(ctx, o.x, o.y + 1, 6, 2.4, 'rgba(120,85,45,0.45)');
@@ -560,6 +739,7 @@ export class VillageScene {
     if (this.march) this.drawMarch(ctx);
     // placement ghost
     if (this.placing) this.drawGhost(ctx);
+    if (this.edit || this.drag) this.drawEditOverlay(ctx);
     // particles
     for (const p of this.particles) {
       const a = clamp(p.life / p.max, 0, 1);

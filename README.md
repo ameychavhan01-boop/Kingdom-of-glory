@@ -20,6 +20,11 @@ forest bandits. No ads, no payments, works offline.
 - **Economy** — Gold, Food, Wood, Stone, Iron; instant building and upgrades; taxes and festivals.
 - **Day & night** — a day lasts 20 minutes; tap Sleep for a 5-second night scene and a new dawn.
 - **World map** — three rival kingdoms (run by the computer) and bandit camps; live marching armies.
+- **Attack enemy towns** — Clash-of-Clans-style raids on 8 different towns (Easy → Very Hard): drop troops,
+  the King and commanders around the edge; walls, archer towers, catapult towers, guards and Fire Dragons
+  defend. Earn 1–3 stars and loot; 3 stars lets you conquer a town or spare its ruler.
+- **Edit your village** — ✏️ Edit mode: drag any building or tree, draw roads with your finger, erase roads.
+  Press-and-hold also drags a building anytime.
 - **Army** — Swordsmen, Archers, Knights, Catapults; 10 named commanders (they never die).
 - **Living land** — the village sits in wide meadows and forests (no more floating island). Tap a tree to chop it
   for wood; stumps sprout again, saplings grow, and new trees appear by themselves.
