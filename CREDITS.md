@@ -20,4 +20,5 @@ crickets, the rooster at dawn) are **synthesised live** with the Web Audio API i
 The game uses fonts already built into the iPad (Avenir Next, Baskerville, Georgia).
 
 ## Code
-Plain JavaScript and HTML5 Canvas — no outside libraries.
+Plain JavaScript and HTML5 Canvas. King View (3D) uses **Three.js** r170 (MIT licence, © three.js authors),
+included in `src/lib/` with its licence in `src/lib/THREE-LICENSE.txt`.

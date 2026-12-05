@@ -136,8 +136,15 @@ class Game {
         // title screen: gentle camera drift
         this.village.cam.x += Math.sin(ts / 4000) * 0.3;
       }
-      this.scene.update(dt);
-      this.scene.render(this.ctx);
+      if (this.kv) {
+        // King View: the village keeps living while the 3D view draws it
+        this.village.update(dt);
+        this.kv.update(dt);
+        this.kv.render();
+      } else {
+        this.scene.update(dt);
+        this.scene.render(this.ctx);
+      }
     } catch (e) {
       console.error(e);
     }
@@ -288,6 +295,40 @@ class Game {
     refreshHUD();
   }
 
+  // ------------------------------------------------------------ King View (3D)
+  async enterKingView() {
+    if (this.kv || this.village.night || this.village.march) return;
+    closePanels();
+    if (this.village.placing) this.village.cancelPlace();
+    if (this.village.edit) this.village.endEdit();
+    G.hooks.hud(false);
+    const wait = document.createElement('div');
+    wait.className = 'loading'; wait.innerHTML = '<div class="castle-ic">👑</div><div>Entering King View…</div>';
+    document.body.appendChild(wait);
+    try {
+      const { KingView } = await import('./kingview/kingview.js');
+      this.kv = new KingView(this);
+      this.kv.update(0.016);
+      this.input.scene = null;
+      this.canvas.style.visibility = 'hidden';
+    } catch (e) {
+      console.error(e);
+      G.hooks.hud(true);
+      G.hooks.toast('King View could not start on this device.', '⚠️');
+    }
+    wait.remove();
+  }
+  exitKingView() {
+    if (!this.kv) return;
+    this.kv.dispose();
+    this.kv = null;
+    this.canvas.style.visibility = '';
+    this.input.reset();
+    this.input.scene = this.village;
+    G.hooks.hud(true);
+    refreshHUD();
+  }
+
   // ------------------------------------------------------------ raids on enemy towns
   startRaid(townId) {
     closePanels();
@@ -385,7 +426,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController || reloading) return;
     const go = () => {
-      if (game.sceneName === 'battle' || game.raid || (game.village && game.village.march)) return setTimeout(go, 2000);
+      if (game.sceneName === 'battle' || game.raid || game.kv || (game.village && game.village.march)) return setTimeout(go, 2000);
       reloading = true;
       if (game.playing) saveGame();
       location.reload();

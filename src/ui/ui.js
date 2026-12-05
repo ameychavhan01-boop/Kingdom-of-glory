@@ -379,6 +379,11 @@ export function openBuilding(id) {
       row.appendChild(del);
     }
   }
+  if (b.type === 'castle') {
+    const kvb = el('button', 'btn gold', '👑 King View');
+    kvb.onclick = () => { audio.click(); pan.ov.remove(); game.enterKingView(); };
+    row.prepend(kvb);
+  }
   if (def.trains || b.type === 'castle') {
     const ab = el('button', 'btn blue', '⚔️ Army & Recruiting');
     ab.onclick = () => openArmy();
@@ -671,6 +676,9 @@ export function openHelp() {
     <h3>✏️ Edit your village</h3><ul>
       <li>Tap <b>✏️ Edit</b>. Use <b>✋ Move</b> to drag any building or tree to a new place, <b>🛤️ Road</b> to draw roads with your finger, and <b>🧽 Erase</b> to rub roads out. Use two fingers to move the map. Tap <b>✔ Done</b> when finished.</li>
       <li>Outside Edit mode you can also <b>press and hold</b> a building for a moment, then drag it.</li></ul>
+    <h3>👑 King View</h3><ul>
+      <li>Tap your <b>castle</b>, then <b>👑 King View</b>, to walk through your village in 3D as the King. Joystick to walk, drag the screen to look around, <b>⬆️</b> to jump, <b>⚔️</b> to swing your sword.</li>
+      <li>Careful: villagers struck by your sword get hurt, and the 6th strike kills them. Their family and the whole village will be very upset.</li></ul>
     <h3>⚔️ Attacking enemy towns</h3><ul>
       <li>Tap <b>⚔️ Attack</b> and pick one of <b>8 enemy towns</b>: easy, normal, hard and very hard. The hard ones have walls, many towers, catapults — and <b>Fire Dragons</b>!</li>
       <li>Pick a soldier at the bottom, then <b>tap outside the white line</b> to send them in. <b>Hold</b> your finger to send many. You can also send the <b>King</b> and your <b>commanders</b>.</li>

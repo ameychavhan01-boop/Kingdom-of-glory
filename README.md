@@ -25,6 +25,9 @@ forest bandits. No ads, no payments, works offline.
   defend. Earn 1–3 stars and loot; 3 stars lets you conquer a town or spare its ruler.
 - **Edit your village** — ✏️ Edit mode: drag any building or tree, draw roads with your finger, erase roads.
   Press-and-hold also drags a building anytime.
+- **King View (3D)** — tap the castle → 👑 King View to walk through your village as the King in 3D
+  (behind-the-King camera, joystick + drag to look, jump, sword). Real-time sky with sunset, night, stars and
+  glowing windows. High / Smooth quality switch. Uses Three.js (MIT, included in `src/lib`).
 - **Army** — Swordsmen, Archers, Knights, Catapults; 10 named commanders (they never die).
 - **Living land** — the village sits in wide meadows and forests (no more floating island). Tap a tree to chop it
   for wood; stumps sprout again, saplings grow, and new trees appear by themselves.
